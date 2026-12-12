@@ -1,0 +1,259 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "手动构建版本号（例如 v0.1.0，仅产出构建产物，不创建 Release）"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }}-${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux
+            arch: x86_64
+            target: x86_64-unknown-linux-gnu
+            ext: tar.gz
+            run_tests: true
+          - os: windows-latest
+            platform: windows
+            arch: x86_64
+            target: x86_64-pc-windows-msvc
+            ext: zip
+            run_tests: true
+          - os: macos-15
+            platform: macos
+            arch: arm64
+            target: aarch64-apple-darwin
+            ext: dmg
+            run_tests: true
+          - os: macos-15
+            platform: macos
+            arch: x86_64
+            target: x86_64-apple-darwin
+            ext: dmg
+            run_tests: false
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release metadata
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG_VERSION="$(awk -F'"' '/^version = /{print $2; exit}' Cargo.toml)"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ github.event.inputs.tag }}" ]]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="v${PKG_VERSION}"
+          fi
+          VERSION="${TAG#v}"
+          if [[ "${VERSION}" != "${PKG_VERSION}" ]]; then
+            echo "::warning::Tag 版本 (${VERSION}) 与 Cargo.toml 版本 (${PKG_VERSION}) 不一致"
+          fi
+          ARTIFACT_BASENAME="KomiraChat-${TAG}-${{ matrix.platform }}-${{ matrix.arch }}"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "artifact_basename=${ARTIFACT_BASENAME}" >> "${GITHUB_OUTPUT}"
+          echo "artifact_file=${ARTIFACT_BASENAME}.${{ matrix.ext }}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install Linux build dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            clang \
+            libclang-dev \
+            libfontconfig1-dev \
+            libfreetype6-dev \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libx11-dev \
+            libx11-xcb-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxrandr-dev \
+            libgl1-mesa-dev \
+            libegl1-mesa-dev \
+            libvulkan-dev \
+            libdbus-1-dev \
+            libgtk-3-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.platform }}-${{ matrix.arch }}
+
+      - name: Run unit tests
+        if: matrix.run_tests
+        run: cargo test --release --target ${{ matrix.target }}
+
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package Linux archive (.tar.gz)
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          STAGE_DIR="dist/${{ steps.meta.outputs.artifact_basename }}"
+          mkdir -p "${STAGE_DIR}"
+          cp "target/${{ matrix.target }}/release/komirachat" "${STAGE_DIR}/komirachat"
+          chmod +x "${STAGE_DIR}/komirachat"
+          if [[ -f README.md ]]; then
+            cp README.md "${STAGE_DIR}/README.md"
+          fi
+          tar -C dist -czf "dist/${{ steps.meta.outputs.artifact_file }}" "${{ steps.meta.outputs.artifact_basename }}"
+
+      - name: Package Windows archive (.zip)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $stageDir = "dist\${{ steps.meta.outputs.artifact_basename }}"
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+          Copy-Item "target\${{ matrix.target }}\release\komirachat.exe" "$stageDir\komirachat.exe"
+          if (Test-Path "README.md") {
+            Copy-Item "README.md" "$stageDir\README.md"
+          }
+          Compress-Archive -Path $stageDir -DestinationPath "dist\${{ steps.meta.outputs.artifact_file }}" -Force
+
+      - name: Package macOS disk image (.dmg)
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          STAGE_DIR="dist/dmg-stage"
+          APP_DIR="${STAGE_DIR}/KomiraChat.app"
+          mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
+          cp "target/${{ matrix.target }}/release/komirachat" "${APP_DIR}/Contents/MacOS/komirachat"
+          chmod +x "${APP_DIR}/Contents/MacOS/komirachat"
+
+          python3 - <<'PY' "${APP_DIR}/Contents/Info.plist" "${{ steps.meta.outputs.version }}"
+          import sys
+          plist_path, version = sys.argv[1], sys.argv[2]
+          content = f'''<?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key>
+            <string>zh_CN</string>
+            <key>CFBundleExecutable</key>
+            <string>komirachat</string>
+            <key>CFBundleIdentifier</key>
+            <string>io.komirachat.KomiraChat</string>
+            <key>CFBundleInfoDictionaryVersion</key>
+            <string>6.0</string>
+            <key>CFBundleName</key>
+            <string>KomiraChat</string>
+            <key>CFBundleDisplayName</key>
+            <string>KomiraChat</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleShortVersionString</key>
+            <string>{version}</string>
+            <key>CFBundleVersion</key>
+            <string>{version}</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>12.0</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+          </dict>
+          </plist>
+          '''
+          lines = [line.removeprefix("          ") for line in content.splitlines()]
+          with open(plist_path, "w", encoding="utf-8") as f:
+              f.write("\n".join(lines) + "\n")
+          PY
+          plutil -lint "${APP_DIR}/Contents/Info.plist"
+
+          codesign --force --deep --sign - "${APP_DIR}"
+          ln -s /Applications "${STAGE_DIR}/Applications"
+          hdiutil create \
+            -volname "KomiraChat ${{ steps.meta.outputs.tag }}" \
+            -srcfolder "${STAGE_DIR}" \
+            -ov \
+            -format UDZO \
+            "dist/${{ steps.meta.outputs.artifact_file }}"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.artifact_basename }}
+          path: dist/${{ steps.meta.outputs.artifact_file }}
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum KomiraChat-* > "KomiraChat-${GITHUB_REF_NAME}-SHA256SUMS.txt"
+          ls -lh
+          cat "KomiraChat-${GITHUB_REF_NAME}-SHA256SUMS.txt"
+
+      - name: Detect prerelease flag
+        id: release_meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+            echo "prerelease=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "prerelease=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: KomiraChat ${{ github.ref_name }}
+          prerelease: ${{ steps.release_meta.outputs.prerelease }}
+          generate_release_notes: true
+          files: release-assets/*

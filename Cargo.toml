@@ -1,0 +1,61 @@
+[package]
+name = "komirachat"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+description = "基于 matrix-rust-sdk 与 Slint 的现代 Matrix 桌面客户端"
+
+[features]
+default = []
+femtovg = ["slint/renderer-femtovg"]
+
+[dependencies]
+anyhow = "1.0.105"
+chrono = "0.4.46"
+directories = "6.0.0"
+eyeball-im = "0.9.1"
+fontique = { version = "0.12.0", features = ["fontconfig-dlopen"] }
+futures-util = "0.3.34"
+getrandom = "0.4.4"
+hex = "0.4.3"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+matrix-sdk = { version = "0.20.0", features = ["bundled-sqlite", "markdown"] }
+matrix-sdk-ui = "0.20.0"
+mime = "0.3.18"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+slint = { version = "1.19.1", default-features = false, features = [
+    "std",
+    "backend-default",
+    "renderer-skia",
+    "renderer-software",
+    "accessibility",
+    "compat-1-2",
+    "system-tray",
+] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+zeroize = "1.9.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5.19.0"
+
+[build-dependencies]
+slint-build = "1.19.1"
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "warn", priority = -1 }
+style = { level = "warn", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

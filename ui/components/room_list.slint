@@ -1,0 +1,175 @@
+import { Theme } from "../styles/theme.slint";
+import { RoomItemData } from "../types.slint";
+import { Avatar } from "avatar.slint";
+import { AppIcon } from "icons.slint";
+
+export component RoomRow inherits Rectangle {
+    in property <RoomItemData> room;
+    in property <bool> selected: false;
+    callback clicked();
+
+    height: 64px;
+    background: transparent;
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    // 内层圆角卡片（留出左右呼吸边距 + Haptic Touch 按压微缩）
+    Rectangle {
+        x: touch.pressed ? 9px : 8px;
+        y: touch.pressed ? 3px : 2px;
+        width: parent.width - (touch.pressed ? 18px : 16px);
+        height: parent.height - (touch.pressed ? 6px : 4px);
+        border-radius: Theme.radius-md;
+        clip: true;
+        background: root.selected
+            ? Theme.bg-selected
+            : (touch.pressed ? Theme.bg-pressed : (touch.has-hover ? Theme.bg-hover : transparent));
+        animate x, y, width, height, background {
+            duration: 180ms;
+            easing: cubic-bezier(0.25, 0.1, 0.25, 1.0);
+        }
+
+        // 选中态左侧精致 Apple 蓝指示条
+        if root.selected: Rectangle {
+            x: 0px;
+            y: 14px;
+            width: 3px;
+            height: parent.height - 28px;
+            border-radius: 1.5px;
+            background: Theme.accent;
+        }
+
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            spacing: 12px;
+
+            VerticalLayout {
+                horizontal-stretch: 0;
+                alignment: center;
+                Avatar {
+                    size: 40px;
+                    letter: root.room.avatar-letter;
+                    bg-color: root.room.avatar-color;
+                    has-image: root.room.has-avatar;
+                    avatar-image: root.room.avatar-image;
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+                alignment: center;
+
+                // 第一行：锁图标 + 房间名（撑满剩余宽度） + 右对齐时间戳
+                HorizontalLayout {
+                    height: 20px;
+                    spacing: 6px;
+
+                    if root.room.is-encrypted: VerticalLayout {
+                        horizontal-stretch: 0;
+                        alignment: center;
+                        AppIcon {
+                            name: "lock";
+                            size: 12px;
+                            icon-color: root.selected ? Theme.accent : Theme.text-muted;
+                        }
+                    }
+
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.room.name;
+                        color: root.selected ? Theme.accent : Theme.text-primary;
+                        font-size: 13.5px;
+                        font-weight: (root.room.unread-count > 0 || root.selected) ? 600 : 500;
+                        overflow: elide;
+                        wrap: no-wrap;
+                        vertical-alignment: center;
+                    }
+
+                    if root.room.last-timestamp != "": Text {
+                        horizontal-stretch: 0;
+                        text: root.room.last-timestamp;
+                        color: root.room.unread-count > 0 ? Theme.accent : Theme.text-muted;
+                        font-size: 11px;
+                        font-weight: root.room.unread-count > 0 ? 600 : 400;
+                        wrap: no-wrap;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // 第二行：最新消息单行预览（撑满剩余宽度） + 右对齐未读徽标/邀请胶囊
+                HorizontalLayout {
+                    height: 19px;
+                    spacing: 8px;
+
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.room.is-invited
+                            ? (root.room.last-message != "" ? root.room.last-message : "收到房间邀请")
+                            : (root.room.last-message != "" ? root.room.last-message : "暂无消息");
+                        color: root.room.is-invited ? Theme.warning : Theme.text-secondary;
+                        font-size: 12px;
+                        font-weight: 400;
+                        overflow: elide;
+                        wrap: no-wrap;
+                        vertical-alignment: center;
+                    }
+
+                    if root.room.is-invited: VerticalLayout {
+                        horizontal-stretch: 0;
+                        alignment: center;
+                        Rectangle {
+                            min-width: 36px;
+                            height: 18px;
+                            border-radius: Theme.radius-pill;
+                            background: Theme.warning-soft;
+
+                            HorizontalLayout {
+                                padding-left: 7px;
+                                padding-right: 7px;
+                                Text {
+                                    text: "邀请";
+                                    color: Theme.warning;
+                                    font-size: 10.5px;
+                                    font-weight: 600;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    if !root.room.is-invited && root.room.unread-count > 0: VerticalLayout {
+                        horizontal-stretch: 0;
+                        alignment: center;
+                        Rectangle {
+                            min-width: 19px;
+                            height: 19px;
+                            border-radius: 9.5px;
+                            background: Theme.accent;
+
+                            HorizontalLayout {
+                                padding-left: 6px;
+                                padding-right: 6px;
+                                Text {
+                                    text: root.room.unread-count > 99 ? "99+" : "\{root.room.unread-count}";
+                                    color: Theme.text-on-accent;
+                                    font-size: 10.5px;
+                                    font-weight: 600;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

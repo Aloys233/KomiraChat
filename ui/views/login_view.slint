@@ -1,0 +1,216 @@
+import { Theme } from "../styles/theme.slint";
+import { AppIcon } from "../components/icons.slint";
+import { AppButton, AppInput } from "../components/controls.slint";
+
+export component LoginView inherits Rectangle {
+    in property <string> app-version: "";
+    in-out property <string> homeserver: "";
+    in-out property <string> username: "";
+    in-out property <string> password: "";
+    in property <bool> is-loading: false;
+    in property <bool> is-restoring: false;
+    in property <string> error-message: "";
+
+    callback login-submitted(string, string, string);
+    callback toggle-theme();
+
+    background: Theme.bg-app;
+
+    // 右上角极简主题切换
+    AppButton {
+        x: parent.width - self.width - 24px;
+        y: 20px;
+        icon: Theme.dark-mode ? "sun" : "moon";
+        label: Theme.dark-mode ? "浅色外观" : "深色外观";
+        variant: "secondary";
+        btn-height: 34px;
+        clicked => { root.toggle-theme(); }
+    }
+
+    // 居中容器（大留白 + 自适应卡片高度，绝不溢出截断）
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+        alignment: center;
+        padding: 32px;
+
+        HorizontalLayout {
+            alignment: center;
+
+            card := Rectangle {
+                width: 408px;
+                height: card-layout.preferred-height;
+                border-radius: Theme.radius-xl;
+                background: Theme.bg-surface;
+                border-width: 1px;
+                border-color: Theme.border;
+                drop-shadow-blur: 12px;
+                drop-shadow-offset-y: 4px;
+                drop-shadow-color: Theme.shadow-subtle;
+
+                card-layout := VerticalLayout {
+                    padding: 36px;
+                    spacing: 24px;
+                    alignment: start;
+
+                    // 品牌头（克制纯净，零花哨渐变）
+                    VerticalLayout {
+                        spacing: 12px;
+                        alignment: center;
+
+                        HorizontalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 52px;
+                                height: 52px;
+                                border-radius: 14px;
+                                background: Theme.accent;
+
+                                AppIcon {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    name: "brand";
+                                    size: 26px;
+                                    icon-color: #ffffff;
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 6px;
+                            alignment: center;
+
+                            Text {
+                                text: "KomiraChat";
+                                color: Theme.text-primary;
+                                font-size: 24px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                            }
+
+                            Text {
+                                text: root.is-restoring
+                                    ? "正在恢复登录状态..."
+                                    : "登录你的 Matrix 账户";
+                                color: Theme.text-secondary;
+                                font-size: 13px;
+                                font-weight: 400;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    // 表单区
+                    if !root.is-restoring: VerticalLayout {
+                        spacing: 16px;
+
+                        VerticalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: "服务器地址";
+                                color: Theme.text-primary;
+                                font-size: 12.5px;
+                                font-weight: 500;
+                            }
+                            AppInput {
+                                text <=> root.homeserver;
+                                placeholder: "example.com（填写完整用户名时可留空）";
+                                enabled: !root.is-loading;
+                                input-height: 40px;
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: "用户名";
+                                color: Theme.text-primary;
+                                font-size: 12.5px;
+                                font-weight: 500;
+                            }
+                            AppInput {
+                                text <=> root.username;
+                                placeholder: "alice 或 @alice:example.com";
+                                enabled: !root.is-loading;
+                                input-height: 40px;
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: "密码";
+                                color: Theme.text-primary;
+                                font-size: 12.5px;
+                                font-weight: 500;
+                            }
+                            AppInput {
+                                text <=> root.password;
+                                placeholder: "输入账户密码";
+                                password: true;
+                                enabled: !root.is-loading;
+                                input-height: 40px;
+                                accepted => {
+                                    if !root.is-loading && root.username != "" && root.password != "" {
+                                        root.login-submitted(root.homeserver, root.username, root.password);
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.error-message != "": Rectangle {
+                            border-radius: Theme.radius-md;
+                            background: Theme.danger-soft;
+                            height: err-box.preferred-height;
+
+                            err-box := HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                padding-top: 10px;
+                                padding-bottom: 10px;
+                                spacing: 8px;
+
+                                VerticalLayout {
+                                    horizontal-stretch: 0;
+                                    alignment: center;
+                                    AppIcon {
+                                        name: "alert";
+                                        size: 15px;
+                                        icon-color: Theme.danger;
+                                    }
+                                }
+
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: root.error-message;
+                                    color: Theme.danger;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        AppButton {
+                            label: root.is-loading ? "登录中..." : "登录";
+                            variant: "primary";
+                            btn-height: 42px;
+                            full-width: true;
+                            disabled: root.is-loading || root.username == "" || root.password == "";
+                            clicked => {
+                                root.login-submitted(root.homeserver, root.username, root.password);
+                            }
+                        }
+                    }
+
+                    if root.app-version != "": Text {
+                        text: "v" + root.app-version;
+                        color: Theme.text-muted;
+                        font-size: 11px;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}

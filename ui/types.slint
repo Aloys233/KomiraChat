@@ -1,0 +1,83 @@
+export enum LayoutMode {
+    bubble,
+    compact,
+}
+
+export struct ReactionItemData {
+    key: string,
+    count: int,
+    is-own: bool,
+}
+
+export struct MemberItemData {
+    user-id: string,
+    display-name: string,
+    avatar-letter: string,
+    avatar-color: color,
+    has-avatar: bool,
+    avatar-image: image,
+    role-label: string,
+    is-self: bool,
+    is-verified: bool,
+}
+
+export struct SasEmojiItemData {
+    symbol: string,
+    name-zh: string,
+    name-en: string,
+}
+
+export struct DeviceItemData {
+    device-id: string,
+    display-name: string,
+    fingerprint: string,
+    is-current: bool,
+    is-verified: bool,
+    has-e2ee-keys: bool,
+    status-label: string,
+}
+
+export struct RoomItemData {
+    room-id: string,
+    name: string,
+    avatar-letter: string,
+    avatar-color: color,
+    has-avatar: bool,
+    avatar-image: image,
+    last-message: string,
+    last-timestamp: string,
+    unread-count: int,
+    is-encrypted: bool,
+    is-invited: bool,
+    is-direct: bool,
+    topic: string,
+    member-count: int,
+}
+
+export struct MessageItemData {
+    unique-key: string,
+    event-id: string,
+    sender-id: string,
+    sender-name: string,
+    avatar-letter: string,
+    sender-color: color,
+    has-avatar: bool,
+    avatar-image: image,
+    body: string,
+    timestamp: string,
+    is-own: bool,
+    is-grouped: bool,
+    is-editable: bool,
+    // 0 = 文本, 1 = 图片, 2 = 日期分割线, 3 = 加密无法解密, 4 = 已撤回, 5 = 状态事件
+    kind: int,
+    has-image: bool,
+    media-image: image,
+    display-width: int,
+    display-height: int,
+    reply-sender: string,
+    reply-preview: string,
+    reactions: [ReactionItemData],
+    // 0 = 正常, 1 = 发送中, 2 = 发送失败
+    send-state: int,
+    is-edited: bool,
+}

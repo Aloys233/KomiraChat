@@ -1,0 +1,951 @@
+import { Theme } from "../styles/theme.slint";
+import { SasEmojiItemData } from "../types.slint";
+import { AppIcon } from "../components/icons.slint";
+import { AppButton, AppIconButton, AppInput, AppSwitch } from "../components/controls.slint";
+
+// 统一的 Apple 极简模态框外壳（自适应高度、顶栏标题+关闭按钮、微阴影）
+component ModalFrame inherits Rectangle {
+    in property <string> title;
+    in property <length> modal-width: 440px;
+    callback close();
+
+    background: Theme.bg-overlay;
+
+    TouchArea {
+        clicked => { root.close(); }
+    }
+
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+        alignment: center;
+        padding: 24px;
+
+        HorizontalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: root.modal-width;
+                height: frame-layout.preferred-height;
+                border-radius: Theme.radius-lg;
+                background: Theme.bg-surface;
+                border-width: 1px;
+                border-color: Theme.border;
+                drop-shadow-blur: 12px;
+                drop-shadow-offset-y: 4px;
+                drop-shadow-color: Theme.shadow-subtle;
+                clip: false;
+
+                // 阻止点击卡片内部穿透关闭遮罩
+                TouchArea {}
+
+                frame-layout := VerticalLayout {
+                    spacing: 0px;
+
+                    // 统一 52px 弹窗顶栏
+                    Rectangle {
+                        height: 52px;
+                        background: transparent;
+
+                        HorizontalLayout {
+                            padding-left: 20px;
+                            padding-right: 12px;
+                            spacing: 8px;
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: root.title;
+                                color: Theme.text-primary;
+                                font-size: 15.5px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 0;
+                                alignment: center;
+                                AppIconButton {
+                                    icon: "close";
+                                    size: 30px;
+                                    icon-size: 15px;
+                                    clicked => { root.close(); }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.border;
+                    }
+
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 16px;
+                        @children
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component JoinRoomDialog inherits ModalFrame {
+    in-out property <string> room-address: "";
+    in property <bool> busy: false;
+    in property <string> status-message: "";
+    callback submit(string);
+
+    title: "加入房间";
+    modal-width: 440px;
+
+    Text {
+        text: "输入房间地址（如 #general:example.com）或房间 ID。";
+        color: Theme.text-secondary;
+        font-size: 12.5px;
+        wrap: word-wrap;
+    }
+
+    AppInput {
+        text <=> root.room-address;
+        leading-icon: "hash";
+        placeholder: "#room:example.com";
+        enabled: !root.busy;
+        clearable: true;
+        accepted => {
+            if !root.busy && root.room-address != "" {
+                root.submit(root.room-address);
+            }
+        }
+    }
+
+    if root.status-message != "": Text {
+        text: root.status-message;
+        color: Theme.danger;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+
+    HorizontalLayout {
+        alignment: end;
+        spacing: 10px;
+        padding-top: 4px;
+
+        AppButton {
+            label: "取消";
+            variant: "secondary";
+            clicked => { root.close(); }
+        }
+        AppButton {
+            label: root.busy ? "正在加入..." : "加入房间";
+            variant: "primary";
+            disabled: root.busy || root.room-address == "";
+            clicked => { root.submit(root.room-address); }
+        }
+    }
+}
+
+export component CreateRoomDialog inherits ModalFrame {
+    // 0 = 创建群聊, 1 = 发起私聊 (DM)
+    in-out property <int> mode: 0;
+    in-out property <string> room-name: "";
+    in-out property <string> room-topic: "";
+    in-out property <string> direct-user-id: "";
+    in-out property <bool> encrypted: true;
+    in property <bool> busy: false;
+    in property <string> status-message: "";
+    callback submit-room(string, string, bool);
+    callback submit-direct(string, bool);
+
+    title: "新建会话";
+    modal-width: 450px;
+
+    // Apple 分段切换器：创建群聊 / 发起私聊
+    Rectangle {
+        height: 34px;
+        border-radius: Theme.radius-sm;
+        background: Theme.bg-input;
+        border-width: 1px;
+        border-color: Theme.border;
+
+        HorizontalLayout {
+            padding: 2px;
+            spacing: 2px;
+
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 6px;
+                background: root.mode == 0 ? Theme.bg-surface : transparent;
+                drop-shadow-blur: root.mode == 0 ? 4px : 0px;
+                drop-shadow-offset-y: root.mode == 0 ? 1px : 0px;
+                drop-shadow-color: Theme.shadow-subtle;
+                animate background { duration: 180ms; easing: cubic-bezier(0.25, 0.1, 0.25, 1.0); }
+
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.mode = 0; }
+                }
+
+                Text {
+                    text: "创建群聊";
+                    color: root.mode == 0 ? Theme.text-primary : Theme.text-secondary;
+                    font-size: 12.5px;
+                    font-weight: root.mode == 0 ? 600 : 500;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 6px;
+                background: root.mode == 1 ? Theme.bg-surface : transparent;
+                drop-shadow-blur: root.mode == 1 ? 4px : 0px;
+                drop-shadow-offset-y: root.mode == 1 ? 1px : 0px;
+                drop-shadow-color: Theme.shadow-subtle;
+                animate background { duration: 180ms; easing: cubic-bezier(0.25, 0.1, 0.25, 1.0); }
+
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.mode = 1; }
+                }
+
+                Text {
+                    text: "发起私聊";
+                    color: root.mode == 1 ? Theme.text-primary : Theme.text-secondary;
+                    font-size: 12.5px;
+                    font-weight: root.mode == 1 ? 600 : 500;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    if root.mode == 0: VerticalLayout {
+        spacing: 12px;
+
+        VerticalLayout {
+            spacing: 6px;
+            Text {
+                text: "房间名称";
+                color: Theme.text-primary;
+                font-size: 12.5px;
+                font-weight: 500;
+            }
+            AppInput {
+                text <=> root.room-name;
+                placeholder: "例如：项目讨论组";
+                enabled: !root.busy;
+            }
+        }
+
+        VerticalLayout {
+            spacing: 6px;
+            Text {
+                text: "房间话题（可选）";
+                color: Theme.text-primary;
+                font-size: 12.5px;
+                font-weight: 500;
+            }
+            AppInput {
+                text <=> root.room-topic;
+                placeholder: "简短描述该房间的用途";
+                enabled: !root.busy;
+            }
+        }
+    }
+
+    if root.mode == 1: VerticalLayout {
+        spacing: 6px;
+        Text {
+            text: "对方用户 ID";
+            color: Theme.text-primary;
+            font-size: 12.5px;
+            font-weight: 500;
+        }
+        AppInput {
+            text <=> root.direct-user-id;
+            leading-icon: "user-plus";
+            placeholder: "@alice:example.com";
+            enabled: !root.busy;
+            accepted => {
+                if !root.busy && root.direct-user-id != "" {
+                    root.submit-direct(root.direct-user-id, root.encrypted);
+                }
+            }
+        }
+    }
+
+    AppSwitch {
+        label: "端到端加密";
+        description: "开启后仅房间成员可查看消息内容";
+        checked <=> root.encrypted;
+    }
+
+    if root.status-message != "": Text {
+        text: root.status-message;
+        color: Theme.danger;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+
+    HorizontalLayout {
+        alignment: end;
+        spacing: 10px;
+        padding-top: 4px;
+
+        AppButton {
+            label: "取消";
+            variant: "secondary";
+            clicked => { root.close(); }
+        }
+        AppButton {
+            label: root.busy ? "创建中..." : (root.mode == 0 ? "创建群聊" : "发起私聊");
+            variant: "primary";
+            disabled: root.busy || (root.mode == 0 ? root.room-name == "" : root.direct-user-id == "");
+            clicked => {
+                if root.mode == 0 {
+                    root.submit-room(root.room-name, root.room-topic, root.encrypted);
+                } else {
+                    root.submit-direct(root.direct-user-id, root.encrypted);
+                }
+            }
+        }
+    }
+}
+
+export component InviteMemberDialog inherits ModalFrame {
+    in property <string> room-name: "";
+    in-out property <string> user-id: "";
+    in property <bool> busy: false;
+    in property <string> status-message: "";
+    callback submit(string);
+
+    title: "邀请成员";
+    modal-width: 440px;
+
+    Text {
+        text: "邀请用户加入「" + root.room-name + "」。";
+        color: Theme.text-secondary;
+        font-size: 12.5px;
+        wrap: word-wrap;
+    }
+
+    AppInput {
+        text <=> root.user-id;
+        leading-icon: "user-plus";
+        placeholder: "@username:example.com";
+        enabled: !root.busy;
+        clearable: true;
+        accepted => {
+            if !root.busy && root.user-id != "" {
+                root.submit(root.user-id);
+            }
+        }
+    }
+
+    if root.status-message != "": Text {
+        text: root.status-message;
+        color: Theme.danger;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+
+    HorizontalLayout {
+        alignment: end;
+        spacing: 10px;
+        padding-top: 4px;
+
+        AppButton {
+            label: "取消";
+            variant: "secondary";
+            clicked => { root.close(); }
+        }
+        AppButton {
+            label: root.busy ? "发送中..." : "发送邀请";
+            variant: "primary";
+            disabled: root.busy || root.user-id == "";
+            clicked => { root.submit(root.user-id); }
+        }
+    }
+}
+
+export component SendAttachmentDialog inherits ModalFrame {
+    in-out property <string> file-path: "";
+    in-out property <string> caption: "";
+    in property <bool> busy: false;
+    in property <string> status-message: "";
+    callback browse();
+    callback submit(string, string);
+
+    title: "发送图片或文件";
+    modal-width: 460px;
+
+    Text {
+        text: "选择图片或文件发送到当前房间。";
+        color: Theme.text-secondary;
+        font-size: 12.5px;
+        wrap: word-wrap;
+    }
+
+    VerticalLayout {
+        spacing: 6px;
+        Text {
+            text: "文件路径";
+            color: Theme.text-primary;
+            font-size: 12.5px;
+            font-weight: 500;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            AppInput {
+                horizontal-stretch: 1;
+                text <=> root.file-path;
+                placeholder: "选择或输入文件路径";
+                enabled: !root.busy;
+                clearable: true;
+            }
+            AppButton {
+                label: "浏览";
+                icon: "folder";
+                variant: "secondary";
+                btn-height: 38px;
+                disabled: root.busy;
+                clicked => { root.browse(); }
+            }
+        }
+    }
+
+    VerticalLayout {
+        spacing: 6px;
+        Text {
+            text: "附言说明（可选）";
+            color: Theme.text-primary;
+            font-size: 12.5px;
+            font-weight: 500;
+        }
+        AppInput {
+            text <=> root.caption;
+            placeholder: "为图片或文件添加说明文字";
+            enabled: !root.busy;
+            accepted => {
+                if !root.busy && root.file-path != "" {
+                    root.submit(root.file-path, root.caption);
+                }
+            }
+        }
+    }
+
+    if root.status-message != "": Text {
+        text: root.status-message;
+        color: Theme.danger;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+
+    HorizontalLayout {
+        alignment: end;
+        spacing: 10px;
+        padding-top: 4px;
+
+        AppButton {
+            label: "取消";
+            variant: "secondary";
+            clicked => { root.close(); }
+        }
+        AppButton {
+            label: root.busy ? "发送中..." : "发送";
+            variant: "primary";
+            disabled: root.busy || root.file-path == "";
+            clicked => { root.submit(root.file-path, root.caption); }
+        }
+    }
+}
+
+export component RecoveryKeyDialog inherits ModalFrame {
+    in-out property <string> recovery-key: "";
+    in property <string> generated-key: "";
+    in property <bool> busy: false;
+    in property <string> status-message: "";
+    in property <bool> status-is-error: false;
+    callback submit(string);
+    callback enable-recovery();
+    callback copy-text(string);
+
+    title: "恢复密钥";
+    modal-width: 480px;
+
+    Text {
+        text: "输入恢复密钥以同步历史加密消息。如果尚未设置，可以在下方生成新的恢复密钥。";
+        color: Theme.text-secondary;
+        font-size: 12.5px;
+        wrap: word-wrap;
+    }
+
+    AppInput {
+        text <=> root.recovery-key;
+        leading-icon: "key";
+        placeholder: "输入恢复密钥";
+        password: true;
+        enabled: !root.busy;
+        accepted => {
+            if !root.busy && root.recovery-key != "" {
+                root.submit(root.recovery-key);
+            }
+        }
+    }
+
+    if root.generated-key != "": Rectangle {
+        border-radius: Theme.radius-md;
+        background: Theme.accent-soft;
+        border-width: 1px;
+        border-color: Theme.accent;
+        height: gen-key-box.preferred-height;
+
+        gen-key-box := VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+
+            Text {
+                text: "新的恢复密钥（请妥善保存）：";
+                color: Theme.accent;
+                font-size: 12px;
+                font-weight: 600;
+            }
+
+            Text {
+                text: root.generated-key;
+                color: Theme.text-primary;
+                font-size: 13px;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                alignment: start;
+                AppButton {
+                    label: "复制恢复密钥";
+                    icon: "copy";
+                    variant: "secondary";
+                    btn-height: 30px;
+                    clicked => { root.copy-text(root.generated-key); }
+                }
+            }
+        }
+    }
+
+    if root.status-message != "": Text {
+        text: root.status-message;
+        color: root.status-is-error ? Theme.danger : Theme.success;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+
+    HorizontalLayout {
+        spacing: 10px;
+        padding-top: 4px;
+        alignment: space-between;
+
+        AppButton {
+            label: "生成新密钥";
+            icon: "shield";
+            variant: "ghost";
+            disabled: root.busy;
+            clicked => { root.enable-recovery(); }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            AppButton {
+                label: "关闭";
+                variant: "secondary";
+                clicked => { root.close(); }
+            }
+            AppButton {
+                label: root.busy ? "处理中..." : "确认恢复";
+                variant: "primary";
+                disabled: root.busy || root.recovery-key == "";
+                clicked => { root.submit(root.recovery-key); }
+            }
+        }
+    }
+}
+
+component SasEmojiCard inherits Rectangle {
+    in property <SasEmojiItemData> item;
+
+    width: 106px;
+    height: 88px;
+    border-radius: Theme.radius-md;
+    background: Theme.bg-surface-elevated;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 3px;
+        alignment: center;
+
+        Text {
+            text: root.item.symbol;
+            font-size: 28px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: root.item.name-zh;
+            color: Theme.text-primary;
+            font-size: 12px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+
+        Text {
+            text: root.item.name-en;
+            color: Theme.text-muted;
+            font-size: 10px;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component DeviceVerificationDialog inherits ModalFrame {
+    // 1 = 收到请求, 2 = 等待对方接受, 3 = 已就绪, 4 = 密钥交换中,
+    // 5 = 核对 SAS 表情/数字, 6 = 等待对方确认, 7 = 完成, 8 = 已取消
+    in property <int> stage: 0;
+    in property <bool> is-self: true;
+    in property <string> other-user-id: "";
+    in property <string> other-device-name: "";
+    in property <string> other-device-id: "";
+    in property <string> status-text: "";
+    in property <string> error-text: "";
+    in property <bool> busy: false;
+    in property <[SasEmojiItemData]> emojis: [];
+    in property <string> decimals: "";
+
+    callback accept-request();
+    callback start-sas();
+    callback confirm-match();
+    callback report-mismatch();
+    callback cancel-verification();
+
+    title: root.is-self ? "验证设备" : "验证用户";
+    modal-width: 520px;
+
+    // 对方身份 / 设备概览卡
+    Rectangle {
+        border-radius: Theme.radius-md;
+        background: root.stage == 7
+            ? Theme.accent-soft
+            : (root.stage == 8 ? Theme.warning-soft : Theme.bg-surface-elevated);
+        border-width: 1px;
+        border-color: Theme.border;
+        height: target-card.preferred-height;
+
+        target-card := HorizontalLayout {
+            padding: 12px;
+            spacing: 12px;
+
+            VerticalLayout {
+                horizontal-stretch: 0;
+                alignment: center;
+                Rectangle {
+                    width: 38px;
+                    height: 38px;
+                    border-radius: 11px;
+                    background: root.stage == 7
+                        ? Theme.success
+                        : (root.stage == 8 ? Theme.warning : Theme.accent-soft);
+
+                    AppIcon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        name: root.stage == 7 ? "check" : (root.stage == 8 ? "alert" : "shield");
+                        size: 20px;
+                        icon-color: root.stage == 7 || root.stage == 8 ? #ffffff : Theme.accent;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 3px;
+
+                Text {
+                    text: root.is-self
+                        ? (root.other-device-name != ""
+                            ? ("对方设备：" + root.other-device-name)
+                            : "其他已登录设备")
+                        : ("验证用户：" + root.other-user-id);
+                    color: Theme.text-primary;
+                    font-size: 13.5px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+
+                Text {
+                    text: root.other-device-id != ""
+                        ? (root.other-user-id + " · 设备 ID: " + root.other-device-id)
+                        : root.other-user-id;
+                    color: Theme.text-secondary;
+                    font-size: 11.5px;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+
+    // 当前步骤状态说明
+    if root.status-text != "": Text {
+        text: root.status-text;
+        color: root.stage == 7
+            ? Theme.success
+            : (root.stage == 8 ? Theme.warning : Theme.text-primary);
+        font-size: 13px;
+        font-weight: root.stage == 7 ? 600 : 400;
+        wrap: word-wrap;
+    }
+
+    // SAS 7 枚 Emoji 核对区（阶段 5 与阶段 6 均保留展示方便复核）
+    if (root.stage == 5 || root.stage == 6) && root.emojis.length > 0: VerticalLayout {
+        spacing: 8px;
+
+        // 上排 4 枚表情
+        HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+            if root.emojis.length > 0: SasEmojiCard { item: root.emojis[0]; }
+            if root.emojis.length > 1: SasEmojiCard { item: root.emojis[1]; }
+            if root.emojis.length > 2: SasEmojiCard { item: root.emojis[2]; }
+            if root.emojis.length > 3: SasEmojiCard { item: root.emojis[3]; }
+        }
+
+        // 下排 3 枚表情居中
+        HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+            if root.emojis.length > 4: SasEmojiCard { item: root.emojis[4]; }
+            if root.emojis.length > 5: SasEmojiCard { item: root.emojis[5]; }
+            if root.emojis.length > 6: SasEmojiCard { item: root.emojis[6]; }
+        }
+    }
+
+    // 十进制数字校验码（备选核对）
+    if (root.stage == 5 || root.stage == 6) && root.decimals != "": Rectangle {
+        border-radius: Theme.radius-sm;
+        background: Theme.bg-input;
+        border-width: 1px;
+        border-color: Theme.border;
+        height: dec-row.preferred-height;
+
+        dec-row := HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            alignment: space-between;
+
+            Text {
+                text: "数字验证码";
+                color: Theme.text-secondary;
+                font-size: 11.5px;
+                vertical-alignment: center;
+            }
+
+            Text {
+                text: root.decimals;
+                color: Theme.text-primary;
+                font-size: 13.5px;
+                font-weight: 600;
+                letter-spacing: 0.8px;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    if root.error-text != "": Text {
+        text: root.error-text;
+        color: Theme.danger;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+
+    // 按阶段呈现底部动作按钮
+    HorizontalLayout {
+        alignment: end;
+        spacing: 10px;
+        padding-top: 4px;
+
+        // 阶段 1：收到验证请求
+        if root.stage == 1: AppButton {
+            label: "拒绝";
+            variant: "danger";
+            disabled: root.busy;
+            clicked => { root.cancel-verification(); }
+        }
+        if root.stage == 1: AppButton {
+            label: root.busy ? "处理中..." : "接受验证";
+            icon: "check";
+            variant: "primary";
+            disabled: root.busy;
+            clicked => { root.accept-request(); }
+        }
+
+        // 阶段 2 / 4 / 6：等待对方响应或确认
+        if root.stage == 2 || root.stage == 4 || root.stage == 6: AppButton {
+            label: "稍后继续";
+            variant: "ghost";
+            clicked => { root.close(); }
+        }
+        if root.stage == 2 || root.stage == 4 || root.stage == 6: AppButton {
+            label: "取消验证";
+            variant: "danger";
+            disabled: root.busy;
+            clicked => { root.cancel-verification(); }
+        }
+
+        // 阶段 3：已就绪，启动 SAS
+        if root.stage == 3: AppButton {
+            label: "取消";
+            variant: "secondary";
+            disabled: root.busy;
+            clicked => { root.cancel-verification(); }
+        }
+        if root.stage == 3: AppButton {
+            label: root.busy ? "准备中..." : "开始核对";
+            icon: "shield";
+            variant: "primary";
+            disabled: root.busy;
+            clicked => { root.start-sas(); }
+        }
+
+        // 阶段 5：核对 7 个表情与数字
+        if root.stage == 5: AppButton {
+            label: "取消";
+            variant: "ghost";
+            disabled: root.busy;
+            clicked => { root.cancel-verification(); }
+        }
+        if root.stage == 5: AppButton {
+            label: "不一致";
+            variant: "danger";
+            disabled: root.busy;
+            clicked => { root.report-mismatch(); }
+        }
+        if root.stage == 5: AppButton {
+            label: root.busy ? "确认中..." : "完全一致";
+            icon: "check";
+            variant: "primary";
+            disabled: root.busy;
+            clicked => { root.confirm-match(); }
+        }
+
+        // 阶段 7 / 8：完成或取消
+        if root.stage == 7 || root.stage == 8 || root.stage == 0: AppButton {
+            label: root.stage == 7 ? "完成" : "关闭";
+            variant: root.stage == 7 ? "primary" : "secondary";
+            clicked => { root.close(); }
+        }
+    }
+}
+
+export component ConfirmDialog inherits ModalFrame {
+    in property <string> message: "";
+    in property <string> confirm-label: "确认";
+    in property <bool> danger: true;
+    callback confirm();
+
+    modal-width: 400px;
+
+    Text {
+        text: root.message;
+        color: Theme.text-secondary;
+        font-size: 13px;
+        wrap: word-wrap;
+    }
+
+    HorizontalLayout {
+        alignment: end;
+        spacing: 10px;
+        padding-top: 6px;
+
+        AppButton {
+            label: "取消";
+            variant: "secondary";
+            clicked => { root.close(); }
+        }
+        AppButton {
+            label: root.confirm-label;
+            variant: root.danger ? "danger" : "primary";
+            clicked => { root.confirm(); }
+        }
+    }
+}
+
+// 全屏图片大图预览层
+export component ImagePreviewOverlay inherits Rectangle {
+    in property <image> preview-image;
+    in property <string> caption: "";
+    callback close();
+
+    background: #000000cc;
+
+    TouchArea {
+        clicked => { root.close(); }
+    }
+
+    VerticalLayout {
+        padding: 36px;
+        spacing: 16px;
+        alignment: center;
+
+        HorizontalLayout {
+            alignment: end;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 18px;
+                background: close-ta.has-hover ? #ffffff33 : #ffffff1f;
+                animate background { duration: 160ms; easing: cubic-bezier(0.25, 0.1, 0.25, 1.0); }
+
+                close-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.close(); }
+                }
+
+                AppIcon {
+                    x: 10px;
+                    y: 10px;
+                    name: "close";
+                    size: 16px;
+                    icon-color: #ffffff;
+                }
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+
+            Image {
+                width: 100%;
+                height: 100%;
+                source: root.preview-image;
+                image-fit: contain;
+            }
+        }
+
+        if root.caption != "": Text {
+            text: root.caption;
+            color: #f5f5f7;
+            font-size: 13px;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+}

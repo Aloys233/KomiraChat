@@ -1,0 +1,619 @@
+import { Theme } from "styles/theme.slint";
+import {
+    DeviceItemData,
+    LayoutMode,
+    MemberItemData,
+    MessageItemData,
+    ReactionItemData,
+    RoomItemData,
+    SasEmojiItemData,
+} from "types.slint";
+import { LoginView } from "views/login_view.slint";
+import { MainView } from "views/main_view.slint";
+import { SettingsDialog } from "views/settings_dialog.slint";
+import {
+    ConfirmDialog,
+    CreateRoomDialog,
+    DeviceVerificationDialog,
+    ImagePreviewOverlay,
+    InviteMemberDialog,
+    JoinRoomDialog,
+    RecoveryKeyDialog,
+    SendAttachmentDialog,
+} from "views/dialogs.slint";
+
+export {
+    Theme,
+    LayoutMode,
+    RoomItemData,
+    MessageItemData,
+    ReactionItemData,
+    MemberItemData,
+    SasEmojiItemData,
+    DeviceItemData,
+}
+
+export component AppWindow inherits Window {
+    in-out property <string> app-version: "0.1.0";
+    title: "KomiraChat";
+    preferred-width: 1240px;
+    preferred-height: 800px;
+    min-width: 860px;
+    min-height: 580px;
+    background: Theme.bg-app;
+
+    // 登录与路由状态
+    in-out property <bool> logged-in: false;
+    in-out property <bool> is-restoring: true;
+    in-out property <bool> login-loading: false;
+    in-out property <string> login-error: "";
+    in-out property <string> login-homeserver: "";
+    in-out property <string> login-username: "";
+
+    // 当前用户与同步状态
+    in-out property <string> current-user-id: "";
+    in-out property <string> current-user-name: "";
+    in-out property <string> current-user-letter: "K";
+    in-out property <color> current-user-color: Theme.accent;
+    in-out property <bool> current-user-has-avatar: false;
+    in-out property <image> current-user-avatar;
+    in-out property <string> sync-status-text: "连接中";
+    in-out property <int> sync-status-kind: 0;
+
+    // 房间列表与筛选
+    in-out property <[RoomItemData]> rooms: [];
+    in-out property <string> selected-room-id: "";
+    in-out property <string> search-query: "";
+    in-out property <int> room-filter-tab: 0;
+    in-out property <int> unread-rooms-count: 0;
+    in-out property <int> invite-rooms-count: 0;
+
+    // 当前房间详情
+    in-out property <bool> has-selected-room: false;
+    in-out property <string> active-room-name: "";
+    in-out property <string> active-room-topic: "";
+    in-out property <string> active-room-topic-summary: "";
+    in-out property <string> active-room-letter: "#";
+    in-out property <color> active-room-color: Theme.accent;
+    in-out property <bool> active-room-has-avatar: false;
+    in-out property <image> active-room-avatar;
+    in-out property <bool> active-room-encrypted: false;
+    in-out property <bool> active-room-invited: false;
+    in-out property <int> active-room-member-count: 0;
+    in-out property <[MemberItemData]> room-members: [];
+    in-out property <string> typing-text: "";
+
+    // 时间线、输入、回复与编辑状态
+    in-out property <[MessageItemData]> messages: [];
+    in-out property <bool> loading-history: false;
+    in-out property <bool> hit-timeline-start: false;
+    in-out property <string> draft-message: "";
+    in-out property <string> reply-to-event-id: "";
+    in-out property <string> reply-to-sender: "";
+    in-out property <string> reply-to-preview: "";
+    in-out property <string> editing-event-id: "";
+    in-out property <string> editing-original: "";
+    in-out property <string> banner-notice: "";
+
+    // 外观与功能偏好（实时同步至偏好配置文件）
+    in-out property <LayoutMode> layout-mode: LayoutMode.bubble;
+    in-out property <bool> show-room-info: false;
+    in-out property <int> pref-font-scale: 1;
+    in-out property <bool> pref-use-24h-time: true;
+    in-out property <bool> pref-show-state-events: true;
+    in-out property <bool> pref-group-messages: true;
+    in-out property <bool> pref-default-show-room-info: false;
+    in-out property <bool> pref-send-typing: true;
+    in-out property <bool> pref-send-read-receipts: true;
+    in-out property <bool> pref-send-markdown: true;
+    in-out property <bool> pref-auto-load-images: true;
+    in-out property <int> pref-history-page-size: 30;
+    in-out property <bool> pref-default-encrypted-rooms: true;
+
+    // 弹窗状态
+    in-out property <bool> show-join-dialog: false;
+    in-out property <bool> join-dialog-busy: false;
+    in-out property <string> join-dialog-error: "";
+
+    in-out property <bool> show-create-dialog: false;
+    in-out property <bool> create-dialog-busy: false;
+    in-out property <string> create-dialog-error: "";
+    in-out property <bool> create-dialog-encrypted: true;
+
+    in-out property <bool> show-invite-dialog: false;
+    in-out property <bool> invite-dialog-busy: false;
+    in-out property <string> invite-dialog-error: "";
+
+    in-out property <bool> show-attachment-dialog: false;
+    in-out property <bool> attachment-dialog-busy: false;
+    in-out property <string> attachment-dialog-error: "";
+    in-out property <string> attachment-dialog-path: "";
+
+    in-out property <bool> show-settings-dialog: false;
+    in-out property <int> settings-active-tab: 0;
+    in-out property <string> settings-display-name-draft: "";
+    in-out property <bool> settings-profile-busy: false;
+    in-out property <string> settings-profile-status: "";
+    in-out property <bool> settings-profile-error: false;
+    in-out property <string> settings-homeserver: "";
+    in-out property <string> settings-device-id: "";
+    in-out property <string> settings-device-fingerprint: "";
+    in-out property <string> settings-verification-label: "";
+    in-out property <bool> settings-verification-ok: false;
+    in-out property <string> settings-recovery-label: "";
+    in-out property <bool> settings-recovery-ok: false;
+    in-out property <string> settings-backup-label: "";
+    in-out property <bool> settings-backup-ok: false;
+    in-out property <string> settings-store-protection-label: "";
+    in-out property <bool> settings-store-protection-ok: false;
+    in-out property <[DeviceItemData]> settings-own-devices: [];
+    in-out property <string> settings-config-path: "";
+    in-out property <string> settings-data-path: "";
+    in-out property <string> settings-store-size: "";
+    in-out property <string> settings-media-cache: "";
+
+    in-out property <bool> show-recovery-dialog: false;
+    in-out property <bool> recovery-dialog-busy: false;
+    in-out property <string> recovery-dialog-status: "";
+    in-out property <bool> recovery-dialog-error: false;
+    in-out property <string> recovery-generated-key: "";
+
+    // 设备与用户交互验证状态
+    in-out property <bool> current-device-unverified: false;
+    in-out property <bool> verification-active: false;
+    in-out property <bool> show-verification-dialog: false;
+    in-out property <int> verification-stage: 0;
+    in-out property <bool> verification-is-self: true;
+    in-out property <string> verification-other-user-id: "";
+    in-out property <string> verification-other-device-name: "";
+    in-out property <string> verification-other-device-id: "";
+    in-out property <string> verification-flow-id: "";
+    in-out property <string> verification-status-text: "";
+    in-out property <string> verification-error-text: "";
+    in-out property <bool> verification-busy: false;
+    in-out property <[SasEmojiItemData]> verification-emojis: [];
+    in-out property <string> verification-decimals: "";
+
+    // 危险操作二次确认弹窗状态（"" | "leave-room" | "logout"）
+    in-out property <string> confirm-action: "";
+    in-out property <string> confirm-target-id: "";
+
+    // 全屏图片预览状态
+    in-out property <bool> show-image-preview: false;
+    in-out property <image> preview-image-source;
+    in-out property <string> preview-image-caption: "";
+
+    // 回调（桥接到 Rust 后端）
+    callback login-submitted(string, string, string);
+    callback logout-requested();
+    callback room-selected(string);
+    callback search-changed(string);
+    callback filter-tab-changed(int);
+    callback send-message(string);
+    callback draft-edited(string);
+    callback load-more-history();
+    callback mark-room-read();
+    callback toggle-reaction(string, string);
+    callback redact-message(string);
+    callback copy-message(string);
+    callback accept-invite(string);
+    callback reject-invite(string);
+    callback leave-room(string);
+    callback join-room-submitted(string);
+    callback create-room-submitted(string, string, bool);
+    callback create-direct-submitted(string, bool);
+    callback invite-user-submitted(string, string);
+    callback send-attachment-submitted(string, string);
+    callback browse-attachment-file();
+    callback recovery-key-submitted(string);
+    callback enable-recovery-requested();
+    callback start-self-verification();
+    callback start-device-verification(string);
+    callback start-user-verification(string);
+    callback accept-verification();
+    callback start-sas-verification();
+    callback confirm-verification();
+    callback mismatch-verification();
+    callback cancel-verification();
+    callback close-verification-dialog();
+    callback reopen-verification-dialog();
+    callback layout-mode-changed(LayoutMode);
+    callback theme-toggled(bool);
+    callback font-scale-changed(int);
+    callback use-24h-time-changed(bool);
+    callback show-state-events-changed(bool);
+    callback group-messages-changed(bool);
+    callback default-show-room-info-changed(bool);
+    callback send-typing-changed(bool);
+    callback send-read-receipts-changed(bool);
+    callback send-markdown-changed(bool);
+    callback auto-load-images-changed(bool);
+    callback history-page-size-changed(int);
+    callback default-encrypted-rooms-changed(bool);
+    callback refresh-settings-info();
+    callback save-display-name(string);
+    callback upload-avatar();
+    callback remove-avatar();
+    callback clear-media-cache();
+    callback reset-preferences();
+
+    // 供 Rust 后端调用的滚动到底部指令
+    public function scroll-to-bottom() {
+        main-view.scroll-to-bottom();
+    }
+
+    public function sync-scroll-to-bottom() {
+        main-view.sync-scroll-to-bottom();
+    }
+
+    if !root.logged-in: LoginView {
+        width: 100%;
+        height: 100%;
+        app-version: root.app-version;
+        homeserver <=> root.login-homeserver;
+        username <=> root.login-username;
+        is-loading: root.login-loading;
+        is-restoring: root.is-restoring;
+        error-message: root.login-error;
+        login-submitted(hs, user, pass) => {
+            root.login-submitted(hs, user, pass);
+        }
+        toggle-theme => {
+            Theme.dark-mode = !Theme.dark-mode;
+            root.theme-toggled(Theme.dark-mode);
+        }
+    }
+
+    main-view := MainView {
+        visible: root.logged-in;
+        width: 100%;
+        height: 100%;
+        current-user-id: root.current-user-id;
+        current-user-name: root.current-user-name;
+        current-user-letter: root.current-user-letter;
+        current-user-color: root.current-user-color;
+        current-user-has-avatar: root.current-user-has-avatar;
+        current-user-avatar: root.current-user-avatar;
+        sync-status-text: root.sync-status-text;
+        sync-status-kind: root.sync-status-kind;
+        rooms: root.rooms;
+        selected-room-id: root.selected-room-id;
+        search-query <=> root.search-query;
+        room-filter-tab <=> root.room-filter-tab;
+        unread-rooms-count: root.unread-rooms-count;
+        invite-rooms-count: root.invite-rooms-count;
+        has-selected-room: root.has-selected-room;
+        active-room-name: root.active-room-name;
+        active-room-topic: root.active-room-topic;
+        active-room-topic-summary: root.active-room-topic-summary;
+        active-room-letter: root.active-room-letter;
+        active-room-color: root.active-room-color;
+        active-room-has-avatar: root.active-room-has-avatar;
+        active-room-avatar: root.active-room-avatar;
+        active-room-encrypted: root.active-room-encrypted;
+        active-room-invited: root.active-room-invited;
+        active-room-member-count: root.active-room-member-count;
+        room-members: root.room-members;
+        typing-text: root.typing-text;
+        messages: root.messages;
+        loading-history: root.loading-history;
+        hit-timeline-start: root.hit-timeline-start;
+        draft-message <=> root.draft-message;
+        reply-to-event-id: root.reply-to-event-id;
+        reply-to-sender: root.reply-to-sender;
+        reply-to-preview: root.reply-to-preview;
+        editing-event-id: root.editing-event-id;
+        editing-original: root.editing-original;
+        banner-notice: root.banner-notice;
+        layout-mode <=> root.layout-mode;
+        show-room-info <=> root.show-room-info;
+        current-device-unverified: root.current-device-unverified;
+        verification-active: root.verification-active;
+        show-verification-dialog: root.show-verification-dialog;
+
+        room-selected(id) => {
+            root.reply-to-event-id = "";
+            root.reply-to-sender = "";
+            root.reply-to-preview = "";
+            root.editing-event-id = "";
+            root.editing-original = "";
+            root.room-selected(id);
+        }
+        search-changed(q) => { root.search-changed(q); }
+        filter-tab-changed(t) => { root.filter-tab-changed(t); }
+        send-message(text) => { root.send-message(text); }
+        draft-edited(text) => { root.draft-edited(text); }
+        load-more-history => { root.load-more-history(); }
+        mark-room-read => { root.mark-room-read(); }
+        set-reply(id, sender, preview) => {
+            root.editing-event-id = "";
+            root.editing-original = "";
+            root.reply-to-event-id = id;
+            root.reply-to-sender = sender;
+            root.reply-to-preview = preview;
+        }
+        clear-reply => {
+            root.reply-to-event-id = "";
+            root.reply-to-sender = "";
+            root.reply-to-preview = "";
+        }
+        start-edit(id, body) => {
+            root.reply-to-event-id = "";
+            root.reply-to-sender = "";
+            root.reply-to-preview = "";
+            root.editing-event-id = id;
+            root.editing-original = body;
+            root.draft-message = body;
+        }
+        cancel-edit => {
+            root.editing-event-id = "";
+            root.editing-original = "";
+            root.draft-message = "";
+        }
+        toggle-reaction(id, emoji) => { root.toggle-reaction(id, emoji); }
+        redact-message(id) => { root.redact-message(id); }
+        copy-message(text) => { root.copy-message(text); }
+        preview-image(img, cap) => {
+            root.preview-image-source = img;
+            root.preview-image-caption = cap;
+            root.show-image-preview = true;
+        }
+        accept-invite(id) => { root.accept-invite(id); }
+        reject-invite(id) => { root.reject-invite(id); }
+        request-leave-room(id) => {
+            root.confirm-action = "leave-room";
+            root.confirm-target-id = id;
+        }
+        open-join-dialog => {
+            root.join-dialog-error = "";
+            root.show-join-dialog = true;
+        }
+        open-create-dialog => {
+            root.create-dialog-error = "";
+            root.create-dialog-encrypted = root.pref-default-encrypted-rooms;
+            root.show-create-dialog = true;
+        }
+        open-invite-dialog => {
+            root.invite-dialog-error = "";
+            root.show-invite-dialog = true;
+        }
+        open-attachment-dialog => {
+            root.attachment-dialog-error = "";
+            root.attachment-dialog-path = "";
+            root.show-attachment-dialog = true;
+        }
+        open-recovery-dialog => {
+            root.recovery-dialog-status = "";
+            root.recovery-dialog-error = false;
+            root.recovery-generated-key = "";
+            root.show-recovery-dialog = true;
+        }
+        open-settings-dialog => {
+            root.settings-display-name-draft = root.current-user-name;
+            root.settings-profile-status = "";
+            root.settings-profile-error = false;
+            root.show-settings-dialog = true;
+            root.refresh-settings-info();
+        }
+        start-self-verification => { root.start-self-verification(); }
+        start-user-verification(uid) => { root.start-user-verification(uid); }
+        reopen-verification-dialog => { root.reopen-verification-dialog(); }
+        set-layout-mode(mode) => {
+            root.layout-mode = mode;
+            root.layout-mode-changed(mode);
+        }
+        toggle-theme => {
+            Theme.dark-mode = !Theme.dark-mode;
+            root.theme-toggled(Theme.dark-mode);
+        }
+        request-logout => {
+            root.confirm-action = "logout";
+            root.confirm-target-id = "";
+        }
+        dismiss-notice => { root.banner-notice = ""; }
+    }
+
+    if root.show-join-dialog: JoinRoomDialog {
+        width: 100%;
+        height: 100%;
+        busy: root.join-dialog-busy;
+        status-message: root.join-dialog-error;
+        close => { root.show-join-dialog = false; }
+        submit(addr) => { root.join-room-submitted(addr); }
+    }
+
+    if root.show-create-dialog: CreateRoomDialog {
+        width: 100%;
+        height: 100%;
+        encrypted <=> root.create-dialog-encrypted;
+        busy: root.create-dialog-busy;
+        status-message: root.create-dialog-error;
+        close => { root.show-create-dialog = false; }
+        submit-room(name, topic, enc) => { root.create-room-submitted(name, topic, enc); }
+        submit-direct(uid, enc) => { root.create-direct-submitted(uid, enc); }
+    }
+
+    if root.show-invite-dialog: InviteMemberDialog {
+        width: 100%;
+        height: 100%;
+        room-name: root.active-room-name;
+        busy: root.invite-dialog-busy;
+        status-message: root.invite-dialog-error;
+        close => { root.show-invite-dialog = false; }
+        submit(uid) => { root.invite-user-submitted(root.selected-room-id, uid); }
+    }
+
+    if root.show-attachment-dialog: SendAttachmentDialog {
+        width: 100%;
+        height: 100%;
+        file-path <=> root.attachment-dialog-path;
+        busy: root.attachment-dialog-busy;
+        status-message: root.attachment-dialog-error;
+        close => { root.show-attachment-dialog = false; }
+        browse => { root.browse-attachment-file(); }
+        submit(path, cap) => { root.send-attachment-submitted(path, cap); }
+    }
+
+    if root.show-settings-dialog: SettingsDialog {
+        width: 100%;
+        height: 100%;
+        app-version: root.app-version;
+        active-tab <=> root.settings-active-tab;
+        user-id: root.current-user-id;
+        user-name: root.current-user-name;
+        user-letter: root.current-user-letter;
+        user-color: root.current-user-color;
+        user-has-avatar: root.current-user-has-avatar;
+        user-avatar: root.current-user-avatar;
+        sync-status-text: root.sync-status-text;
+        sync-status-kind: root.sync-status-kind;
+        display-name-draft <=> root.settings-display-name-draft;
+        profile-busy: root.settings-profile-busy;
+        profile-status: root.settings-profile-status;
+        profile-error: root.settings-profile-error;
+
+        layout-mode <=> root.layout-mode;
+        font-scale <=> root.pref-font-scale;
+        use-24h-time <=> root.pref-use-24h-time;
+        show-state-events <=> root.pref-show-state-events;
+        group-messages <=> root.pref-group-messages;
+        default-show-room-info <=> root.pref-default-show-room-info;
+        send-typing <=> root.pref-send-typing;
+        send-read-receipts <=> root.pref-send-read-receipts;
+        send-markdown <=> root.pref-send-markdown;
+        auto-load-images <=> root.pref-auto-load-images;
+        history-page-size <=> root.pref-history-page-size;
+        default-encrypted-rooms <=> root.pref-default-encrypted-rooms;
+
+        homeserver: root.settings-homeserver;
+        device-id: root.settings-device-id;
+        device-fingerprint: root.settings-device-fingerprint;
+        verification-label: root.settings-verification-label;
+        verification-ok: root.settings-verification-ok;
+        recovery-label: root.settings-recovery-label;
+        recovery-ok: root.settings-recovery-ok;
+        backup-label: root.settings-backup-label;
+        backup-ok: root.settings-backup-ok;
+        store-protection-label: root.settings-store-protection-label;
+        store-protection-ok: root.settings-store-protection-ok;
+        own-devices: root.settings-own-devices;
+
+        config-path: root.settings-config-path;
+        data-path: root.settings-data-path;
+        store-size: root.settings-store-size;
+        media-cache: root.settings-media-cache;
+
+        close => { root.show-settings-dialog = false; }
+        copy-text(text) => { root.copy-message(text); }
+        save-display-name(name) => { root.save-display-name(name); }
+        upload-avatar => { root.upload-avatar(); }
+        remove-avatar => { root.remove-avatar(); }
+        set-dark-mode(dark) => {
+            Theme.dark-mode = dark;
+            root.theme-toggled(dark);
+        }
+        set-layout-mode(mode) => {
+            root.layout-mode = mode;
+            root.layout-mode-changed(mode);
+        }
+        set-font-scale(idx) => {
+            root.pref-font-scale = idx;
+            Theme.message-font-size = idx == 0 ? 12.5px : (idx == 2 ? 15px : (idx == 3 ? 16.5px : 13.5px));
+            root.font-scale-changed(idx);
+        }
+        set-use-24h-time(v) => { root.use-24h-time-changed(v); }
+        set-show-state-events(v) => { root.show-state-events-changed(v); }
+        set-group-messages(v) => { root.group-messages-changed(v); }
+        set-default-show-room-info(v) => {
+            root.show-room-info = v;
+            root.default-show-room-info-changed(v);
+        }
+        set-send-typing(v) => { root.send-typing-changed(v); }
+        set-send-read-receipts(v) => { root.send-read-receipts-changed(v); }
+        set-send-markdown(v) => { root.send-markdown-changed(v); }
+        set-auto-load-images(v) => { root.auto-load-images-changed(v); }
+        set-history-page-size(size) => {
+            root.pref-history-page-size = size;
+            root.history-page-size-changed(size);
+        }
+        set-default-encrypted-rooms(v) => { root.default-encrypted-rooms-changed(v); }
+        refresh-info => { root.refresh-settings-info(); }
+        open-recovery-dialog => {
+            root.recovery-dialog-status = "";
+            root.recovery-dialog-error = false;
+            root.recovery-generated-key = "";
+            root.show-recovery-dialog = true;
+        }
+        start-self-verification => { root.start-self-verification(); }
+        start-device-verification(device-id) => { root.start-device-verification(device-id); }
+        clear-media-cache => { root.clear-media-cache(); }
+        reset-preferences => { root.reset-preferences(); }
+        request-logout => {
+            root.confirm-action = "logout";
+            root.confirm-target-id = "";
+        }
+    }
+
+    if root.show-recovery-dialog: RecoveryKeyDialog {
+        width: 100%;
+        height: 100%;
+        generated-key: root.recovery-generated-key;
+        busy: root.recovery-dialog-busy;
+        status-message: root.recovery-dialog-status;
+        status-is-error: root.recovery-dialog-error;
+        close => { root.show-recovery-dialog = false; }
+        submit(key) => { root.recovery-key-submitted(key); }
+        enable-recovery => { root.enable-recovery-requested(); }
+        copy-text(text) => { root.copy-message(text); }
+    }
+
+    if root.show-verification-dialog: DeviceVerificationDialog {
+        width: 100%;
+        height: 100%;
+        stage: root.verification-stage;
+        is-self: root.verification-is-self;
+        other-user-id: root.verification-other-user-id;
+        other-device-name: root.verification-other-device-name;
+        other-device-id: root.verification-other-device-id;
+        status-text: root.verification-status-text;
+        error-text: root.verification-error-text;
+        busy: root.verification-busy;
+        emojis: root.verification-emojis;
+        decimals: root.verification-decimals;
+        close => { root.close-verification-dialog(); }
+        accept-request => { root.accept-verification(); }
+        start-sas => { root.start-sas-verification(); }
+        confirm-match => { root.confirm-verification(); }
+        report-mismatch => { root.mismatch-verification(); }
+        cancel-verification => { root.cancel-verification(); }
+    }
+
+    if root.confirm-action != "": ConfirmDialog {
+        width: 100%;
+        height: 100%;
+        title: root.confirm-action == "logout" ? "退出登录" : "离开房间";
+        message: root.confirm-action == "logout"
+            ? "确定要退出当前账户吗？本机缓存的聊天数据将被清除。"
+            : ("确定要离开「" + root.active-room-name + "」吗？离开后需重新加入才能查看消息。");
+        confirm-label: root.confirm-action == "logout" ? "退出登录" : "确认离开";
+        danger: true;
+        close => { root.confirm-action = ""; }
+        confirm => {
+            if root.confirm-action == "logout" {
+                root.confirm-action = "";
+                root.logout-requested();
+            } else if root.confirm-action == "leave-room" {
+                root.confirm-action = "";
+                root.leave-room(root.confirm-target-id);
+            }
+        }
+    }
+
+    if root.show-image-preview: ImagePreviewOverlay {
+        width: 100%;
+        height: 100%;
+        preview-image: root.preview-image-source;
+        caption: root.preview-image-caption;
+        close => { root.show-image-preview = false; }
+    }
+}

@@ -1,0 +1,301 @@
+import { Theme } from "../styles/theme.slint";
+import { AppIcon } from "icons.slint";
+
+// Apple 风格统一按钮（支持主色 / 次要 / 幽灵 / 危险，内置丝滑减速过渡与按压物理阻尼反馈）
+export component AppButton inherits Rectangle {
+    in property <string> label;
+    in property <string> icon: "";
+    // "primary" | "secondary" | "ghost" | "danger"
+    in property <string> variant: "secondary";
+    in property <bool> disabled: false;
+    in property <length> btn-height: 36px;
+    in property <bool> full-width: false;
+    callback clicked();
+
+    height: root.btn-height;
+    min-width: root.full-width ? 0px : content.preferred-width;
+    background: transparent;
+
+    ta := TouchArea {
+        enabled: !root.disabled;
+        mouse-cursor: root.disabled ? default : pointer;
+        clicked => { root.clicked(); }
+    }
+
+    // 内层卡片实现 Haptic Touch 物理按压微缩感（不破坏外层布局对齐）
+    Rectangle {
+        x: ta.pressed ? 1px : 0px;
+        y: ta.pressed ? 1px : 0px;
+        width: parent.width - (ta.pressed ? 2px : 0px);
+        height: parent.height - (ta.pressed ? 2px : 0px);
+        border-radius: Theme.radius-md;
+        background: root.disabled
+            ? Theme.bg-surface-elevated
+            : (root.variant == "primary"
+                ? (ta.pressed ? Theme.accent-pressed : (ta.has-hover ? Theme.accent-hover : Theme.accent))
+                : (root.variant == "danger"
+                    ? (ta.pressed ? Theme.danger-soft : (ta.has-hover ? Theme.danger-soft : transparent))
+                    : (root.variant == "ghost"
+                        ? (ta.pressed ? Theme.bg-pressed : (ta.has-hover ? Theme.bg-hover : transparent))
+                        : (ta.pressed ? Theme.bg-pressed : (ta.has-hover ? Theme.bg-hover : Theme.bg-surface)))));
+        border-width: root.variant == "secondary" ? 1px : (root.variant == "danger" ? 1px : 0px);
+        border-color: root.variant == "danger"
+            ? (root.disabled ? Theme.border : Theme.danger)
+            : Theme.border;
+        animate x, y, width, height, background {
+            duration: 180ms;
+            easing: cubic-bezier(0.25, 0.1, 0.25, 1.0);
+        }
+    }
+
+    content := HorizontalLayout {
+        padding-left: root.icon != "" ? 12px : 16px;
+        padding-right: 16px;
+        spacing: 6px;
+        alignment: center;
+
+        if root.icon != "": VerticalLayout {
+            alignment: center;
+            AppIcon {
+                name: root.icon;
+                size: 14px;
+                icon-color: root.disabled
+                    ? Theme.text-muted
+                    : (root.variant == "primary"
+                        ? Theme.text-on-accent
+                        : (root.variant == "danger" ? Theme.danger : Theme.text-primary));
+            }
+        }
+
+        Text {
+            text: root.label;
+            color: root.disabled
+                ? Theme.text-muted
+                : (root.variant == "primary"
+                    ? Theme.text-on-accent
+                    : (root.variant == "danger" ? Theme.danger : Theme.text-primary));
+            font-size: 13px;
+            font-weight: root.variant == "primary" ? 600 : 500;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            wrap: no-wrap;
+        }
+    }
+}
+
+// Apple 风格正方形图标按钮（严格 32x32 或 28x28，绝对居中，带按压阻尼）
+export component AppIconButton inherits Rectangle {
+    in property <string> icon;
+    in property <length> size: 32px;
+    in property <length> icon-size: 16px;
+    in property <bool> active: false;
+    in property <bool> danger: false;
+    in property <bool> disabled: false;
+    callback clicked();
+
+    width: root.size;
+    height: root.size;
+    background: transparent;
+
+    ta := TouchArea {
+        enabled: !root.disabled;
+        mouse-cursor: root.disabled ? default : pointer;
+        clicked => { root.clicked(); }
+    }
+
+    Rectangle {
+        x: ta.pressed ? 1px : 0px;
+        y: ta.pressed ? 1px : 0px;
+        width: parent.width - (ta.pressed ? 2px : 0px);
+        height: parent.height - (ta.pressed ? 2px : 0px);
+        border-radius: Theme.radius-sm;
+        background: root.active
+            ? Theme.accent-soft
+            : (ta.pressed
+                ? (root.danger ? Theme.danger-soft : Theme.bg-pressed)
+                : (ta.has-hover
+                    ? (root.danger ? Theme.danger-soft : Theme.bg-hover)
+                    : transparent));
+        animate x, y, width, height, background {
+            duration: 180ms;
+            easing: cubic-bezier(0.25, 0.1, 0.25, 1.0);
+        }
+
+        AppIcon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            name: root.icon;
+            size: root.icon-size;
+            icon-color: root.disabled
+                ? Theme.text-muted
+                : (root.danger
+                    ? (ta.has-hover ? Theme.danger : Theme.text-secondary)
+                    : (root.active ? Theme.accent : (ta.has-hover ? Theme.text-primary : Theme.text-secondary)));
+        }
+    }
+}
+
+// Apple 风格统一自绘输入框（彻底替换风格割裂的原生 LineEdit）
+export component AppInput inherits Rectangle {
+    in-out property <string> text: "";
+    in property <string> placeholder: "";
+    in property <string> leading-icon: "";
+    in property <bool> password: false;
+    in property <bool> enabled: true;
+    in property <bool> clearable: false;
+    in property <length> input-height: 38px;
+    callback edited(string);
+    callback accepted();
+
+    height: root.input-height;
+    border-radius: Theme.radius-md;
+    background: root.enabled ? Theme.bg-input : Theme.bg-surface-elevated;
+    border-width: input.has-focus ? 1.5px : 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.border;
+    clip: true;
+    animate border-color, background {
+        duration: 200ms;
+        easing: cubic-bezier(0.25, 0.1, 0.25, 1.0);
+    }
+
+    HorizontalLayout {
+        padding-left: root.leading-icon != "" ? 10px : 12px;
+        padding-right: root.clearable ? 6px : 12px;
+        spacing: 8px;
+
+        if root.leading-icon != "": VerticalLayout {
+            horizontal-stretch: 0;
+            alignment: center;
+            AppIcon {
+                name: root.leading-icon;
+                size: 15px;
+                icon-color: input.has-focus ? Theme.accent : Theme.text-muted;
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            height: 100%;
+            clip: true;
+
+            if root.text == "": Text {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                text: root.placeholder;
+                color: Theme.text-muted;
+                font-size: 13px;
+                vertical-alignment: center;
+                overflow: elide;
+                wrap: no-wrap;
+            }
+
+            input := TextInput {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                text <=> root.text;
+                color: root.enabled ? Theme.text-primary : Theme.text-muted;
+                selection-background-color: Theme.accent-soft;
+                selection-foreground-color: Theme.text-primary;
+                font-size: 13px;
+                vertical-alignment: center;
+                single-line: true;
+                enabled: root.enabled;
+                input-type: root.password ? InputType.password : InputType.text;
+                edited => { root.edited(self.text); }
+                accepted => { root.accepted(); }
+            }
+        }
+
+        if root.clearable && root.text != "" && root.enabled: VerticalLayout {
+            horizontal-stretch: 0;
+            alignment: center;
+            AppIconButton {
+                icon: "close";
+                size: 24px;
+                icon-size: 12px;
+                clicked => {
+                    root.text = "";
+                    root.edited("");
+                }
+            }
+        }
+    }
+}
+
+// Apple / iOS 风格胶囊滑动开关
+export component AppSwitch inherits Rectangle {
+    in-out property <bool> checked: false;
+    in property <string> label: "";
+    in property <string> description: "";
+    callback toggled(bool);
+
+    height: root.description != "" ? 44px : 32px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 12px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: root.label;
+                color: Theme.text-primary;
+                font-size: 13px;
+                font-weight: 500;
+            }
+
+            if root.description != "": Text {
+                text: root.description;
+                color: Theme.text-secondary;
+                font-size: 11.5px;
+                overflow: elide;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 44px;
+                height: 26px;
+                border-radius: 13px;
+                background: root.checked ? Theme.success : Theme.border-strong;
+                animate background {
+                    duration: 240ms;
+                    easing: cubic-bezier(0.25, 0.1, 0.25, 1.0);
+                }
+
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.checked = !root.checked;
+                        root.toggled(root.checked);
+                    }
+                }
+
+                Rectangle {
+                    x: root.checked ? 20px : 2px;
+                    y: 2px;
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 11px;
+                    background: #ffffff;
+                    drop-shadow-blur: 4px;
+                    drop-shadow-offset-y: 1px;
+                    drop-shadow-color: #00000026;
+                    animate x {
+                        duration: 240ms;
+                        easing: cubic-bezier(0.25, 0.1, 0.25, 1.0);
+                    }
+                }
+            }
+        }
+    }
+}

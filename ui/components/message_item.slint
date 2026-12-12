@@ -1,0 +1,775 @@
+import { Theme } from "../styles/theme.slint";
+import { LayoutMode, MessageItemData, ReactionItemData } from "../types.slint";
+import { Avatar } from "avatar.slint";
+import { AppIcon } from "icons.slint";
+import { AppButton } from "controls.slint";
+
+component ToolbarIconBtn inherits Rectangle {
+    in property <string> icon: "";
+    in property <string> emoji: "";
+    in property <bool> danger: false;
+    callback clicked();
+
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    background: ta.pressed
+        ? (root.danger ? Theme.danger-soft : Theme.bg-pressed)
+        : (ta.has-hover ? (root.danger ? Theme.danger-soft : Theme.bg-hover) : transparent);
+    animate background {
+        duration: 160ms;
+        easing: cubic-bezier(0.25, 0.1, 0.25, 1.0);
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    if root.icon != "": AppIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        name: root.icon;
+        size: 14px;
+        icon-color: root.danger
+            ? (ta.has-hover ? Theme.danger : Theme.text-secondary)
+            : (ta.has-hover ? Theme.text-primary : Theme.text-secondary);
+    }
+
+    if root.emoji != "": Text {
+        width: 100%;
+        height: 100%;
+        text: root.emoji;
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component FloatingActionBar inherits Rectangle {
+    in property <bool> can-edit: false;
+    in property <bool> can-copy: false;
+    in property <bool> can-redact: false;
+    callback reply();
+    callback edit();
+    callback copy();
+    callback react(string);
+    callback redact();
+
+    height: 32px;
+    width: bar-layout.preferred-width;
+    border-radius: Theme.radius-sm;
+    background: Theme.bg-surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 12px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: Theme.shadow-subtle;
+
+    bar-layout := HorizontalLayout {
+        padding-left: 3px;
+        padding-right: 3px;
+        padding-top: 3px;
+        padding-bottom: 3px;
+        spacing: 2px;
+        alignment: center;
+
+        ToolbarIconBtn {
+            emoji: "👍";
+            clicked => { root.react("👍"); }
+        }
+        ToolbarIconBtn {
+            emoji: "❤️";
+            clicked => { root.react("❤️"); }
+        }
+        ToolbarIconBtn {
+            icon: "reply";
+            clicked => { root.reply(); }
+        }
+        if root.can-edit: ToolbarIconBtn {
+            icon: "edit";
+            clicked => { root.edit(); }
+        }
+        if root.can-copy: ToolbarIconBtn {
+            icon: "copy";
+            clicked => { root.copy(); }
+        }
+        if root.can-redact: ToolbarIconBtn {
+            icon: "trash";
+            danger: true;
+            clicked => { root.redact(); }
+        }
+    }
+}
+
+component ReactionChip inherits Rectangle {
+    in property <ReactionItemData> reaction;
+    callback clicked();
+
+    height: 24px;
+    width: chip-content.preferred-width;
+    border-radius: Theme.radius-pill;
+    background: root.reaction.is-own
+        ? Theme.accent-soft
+        : (ta.has-hover ? Theme.bg-hover : Theme.bg-surface);
+    border-width: 1px;
+    border-color: root.reaction.is-own ? Theme.accent : Theme.border;
+    animate background, border-color {
+        duration: 180ms;
+        easing: cubic-bezier(0.25, 0.1, 0.25, 1.0);
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    chip-content := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 4px;
+        alignment: center;
+
+        Text {
+            text: root.reaction.key;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: "\{root.reaction.count}";
+            color: root.reaction.is-own ? Theme.accent : Theme.text-secondary;
+            font-size: 11px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component MessageItem inherits VerticalLayout {
+    in property <MessageItemData> msg;
+    in property <LayoutMode> layout-mode: LayoutMode.bubble;
+
+    callback reply-clicked(string, string, string);
+    callback edit-clicked(string, string);
+    callback copy-clicked(string);
+    callback react-clicked(string, string);
+    callback redact-clicked(string);
+    callback image-clicked(image, string);
+    callback open-recovery-clicked();
+
+    padding: 0px;
+    spacing: 0px;
+
+    // 2 = 日期分割线（居中极简胶囊）
+    if root.msg.kind == 2: HorizontalLayout {
+        padding-top: 18px;
+        padding-bottom: 12px;
+        padding-left: 24px;
+        padding-right: 24px;
+        alignment: center;
+
+        Rectangle {
+            height: 24px;
+            width: date-text-box.preferred-width;
+            border-radius: Theme.radius-pill;
+            background: Theme.bg-surface;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            date-text-box := HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                Text {
+                    text: root.msg.body;
+                    color: Theme.text-secondary;
+                    font-size: 11.5px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    // 5 = 系统/状态事件
+    if root.msg.kind == 5: HorizontalLayout {
+        padding-top: 6px;
+        padding-bottom: 6px;
+        padding-left: 24px;
+        padding-right: 24px;
+        alignment: center;
+
+        HorizontalLayout {
+            max-width: 680px;
+            spacing: 6px;
+            alignment: center;
+
+            Text {
+                text: root.msg.body;
+                color: Theme.text-muted;
+                font-size: 12px;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+            if root.msg.timestamp != "": Text {
+                text: root.msg.timestamp;
+                color: Theme.text-muted;
+                font-size: 11px;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // ==================== 风格一：Apple 气泡模式（确定宽度居中版心 + 精准左右对齐 + 零抖动侧浮操作栏） ====================
+    if root.msg.kind != 2 && root.msg.kind != 5 && root.layout-mode == LayoutMode.bubble: Rectangle {
+        background: transparent;
+        height: bubble-row.preferred-height;
+
+        hover-bubble := TouchArea {
+            width: 100%;
+            height: 100%;
+            mouse-cursor: default;
+        }
+
+        // 确定宽度的居中版心（最大 860px），保证左右对齐永远精准不坍缩
+        Rectangle {
+            width: min(parent.width, 860px);
+            x: (parent.width - self.width) / 2;
+            height: parent.height;
+
+            bubble-row := HorizontalLayout {
+                width: 100%;
+                padding-left: 24px;
+                padding-right: 24px;
+                padding-top: root.msg.is-grouped ? 3px : 12px;
+                padding-bottom: 3px;
+                spacing: 10px;
+
+                // 己方消息：左侧弹性空白将其推至版心最右
+                if root.msg.is-own: Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                // 己方消息左侧悬停工具条
+                if root.msg.is-own && hover-bubble.has-hover && root.msg.event-id != "" && root.msg.kind != 4: VerticalLayout {
+                    horizontal-stretch: 0;
+                    alignment: center;
+                    FloatingActionBar {
+                        can-edit: root.msg.is-editable;
+                        can-copy: root.msg.kind == 0 && root.msg.body != "";
+                        can-redact: true;
+                        reply => { root.reply-clicked(root.msg.event-id, root.msg.sender-name, root.msg.body); }
+                        edit => { root.edit-clicked(root.msg.event-id, root.msg.body); }
+                        copy => { root.copy-clicked(root.msg.body); }
+                        react(emoji) => { root.react-clicked(root.msg.event-id, emoji); }
+                        redact => { root.redact-clicked(root.msg.event-id); }
+                    }
+                }
+
+                // 对方头像列（固定 34px 宽度严格对齐）
+                if !root.msg.is-own: Rectangle {
+                    horizontal-stretch: 0;
+                    width: 34px;
+                    height: root.msg.is-grouped ? 1px : 36px;
+                    if !root.msg.is-grouped: Avatar {
+                        y: 2px;
+                        size: 34px;
+                        letter: root.msg.avatar-letter;
+                        bg-color: root.msg.sender-color;
+                        has-image: root.msg.has-avatar;
+                        avatar-image: root.msg.avatar-image;
+                    }
+                }
+
+                // 气泡主体列
+                VerticalLayout {
+                    horizontal-stretch: 0;
+                    spacing: 5px;
+                    max-width: min(parent.width - 120px, 520px);
+
+                    if !root.msg.is-own && !root.msg.is-grouped: Text {
+                        text: root.msg.sender-name;
+                        color: Theme.text-secondary;
+                        font-size: 12px;
+                        font-weight: 600;
+                        overflow: elide;
+                        wrap: no-wrap;
+                    }
+
+                    Rectangle {
+                        border-radius: Theme.radius-lg;
+                        background: root.msg.kind == 3
+                            ? Theme.bg-surface
+                            : (root.msg.is-own ? Theme.bubble-own : Theme.bubble-other);
+                        border-width: root.msg.is-own ? 0px : 1px;
+                        border-color: Theme.bubble-other-border;
+                        min-height: card-content.preferred-height;
+
+                        card-content := VerticalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            padding-top: 10px;
+                            padding-bottom: 9px;
+                            spacing: 7px;
+
+                            // 引用回复块
+                            if root.msg.reply-preview != "": Rectangle {
+                                border-radius: Theme.radius-sm;
+                                clip: true;
+                                background: root.msg.is-own ? Theme.bubble-own-quote : Theme.bg-surface-elevated;
+
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 10px;
+                                    padding-top: 6px;
+                                    padding-bottom: 6px;
+                                    spacing: 8px;
+
+                                    Rectangle {
+                                        horizontal-stretch: 0;
+                                        width: 2.5px;
+                                        border-radius: 1.25px;
+                                        background: root.msg.is-own ? #ffffffcc : Theme.accent;
+                                    }
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+                                        Text {
+                                            text: root.msg.reply-sender;
+                                            color: root.msg.is-own ? #ffffff : Theme.accent;
+                                            font-size: 11px;
+                                            font-weight: 600;
+                                            overflow: elide;
+                                            wrap: no-wrap;
+                                        }
+                                        Text {
+                                            text: root.msg.reply-preview;
+                                            color: root.msg.is-own ? #ffffffcc : Theme.text-secondary;
+                                            font-size: 11.5px;
+                                            overflow: elide;
+                                            wrap: no-wrap;
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 图片加载中占位骨架
+                            if root.msg.kind == 1 && !root.msg.has-image: Rectangle {
+                                width: 180px;
+                                height: 110px;
+                                border-radius: Theme.radius-md;
+                                background: root.msg.is-own ? Theme.bubble-own-quote : Theme.bg-surface-elevated;
+
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: "图片加载中...";
+                                    color: root.msg.is-own ? Theme.bubble-own-meta : Theme.text-muted;
+                                    font-size: 12px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            // 图片消息（保持真实等比宽高，点击查看大图）
+                            if root.msg.kind == 1 && root.msg.has-image: Rectangle {
+                                border-radius: Theme.radius-md;
+                                clip: true;
+                                width: root.msg.display-width * 1px;
+                                height: root.msg.display-height * 1px;
+                                background: Theme.bg-surface-elevated;
+
+                                img-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.image-clicked(root.msg.media-image, root.msg.body);
+                                    }
+                                }
+
+                                Image {
+                                    x: img-ta.has-hover ? -2px : 0px;
+                                    y: img-ta.has-hover ? -2px : 0px;
+                                    width: parent.width + (img-ta.has-hover ? 4px : 0px);
+                                    height: parent.height + (img-ta.has-hover ? 4px : 0px);
+                                    source: root.msg.media-image;
+                                    image-fit: cover;
+                                    animate x, y, width, height {
+                                        duration: 300ms;
+                                        easing: cubic-bezier(0.25, 0.1, 0.25, 1.0);
+                                    }
+                                }
+                            }
+
+                            // 无法解密提示
+                            if root.msg.kind == 3: VerticalLayout {
+                                spacing: 8px;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 0;
+                                        alignment: center;
+                                        AppIcon {
+                                            name: "lock";
+                                            size: 14px;
+                                            icon-color: Theme.warning;
+                                        }
+                                    }
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: "暂时无法查看此加密消息";
+                                        color: Theme.text-primary;
+                                        font-size: 13px;
+                                        font-weight: 500;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                HorizontalLayout {
+                                    alignment: start;
+                                    AppButton {
+                                        label: "使用恢复密钥";
+                                        icon: "key";
+                                        variant: "secondary";
+                                        btn-height: 30px;
+                                        clicked => { root.open-recovery-clicked(); }
+                                    }
+                                }
+                            }
+
+                            // 已撤回
+                            if root.msg.kind == 4: Text {
+                                text: "该消息已撤回";
+                                color: root.msg.is-own ? Theme.bubble-own-meta : Theme.text-muted;
+                                font-size: 13px;
+                                font-italic: true;
+                            }
+
+                            // 正文文本（文本消息或非空图片说明）
+                            if root.msg.kind == 0 && root.msg.body != "": Text {
+                                text: root.msg.body;
+                                color: root.msg.is-own ? Theme.bubble-own-text : Theme.text-primary;
+                                font-size: Theme.message-font-size;
+                                font-weight: 400;
+                                wrap: word-wrap;
+                            }
+
+                            // 底部元信息
+                            HorizontalLayout {
+                                alignment: end;
+                                spacing: 6px;
+
+                                if root.msg.is-edited: Text {
+                                    text: "已编辑";
+                                    color: root.msg.is-own ? Theme.bubble-own-meta : Theme.text-muted;
+                                    font-size: 10.5px;
+                                }
+
+                                if root.msg.send-state == 1: Text {
+                                    text: "发送中";
+                                    color: root.msg.is-own ? Theme.bubble-own-meta : Theme.text-muted;
+                                    font-size: 10.5px;
+                                }
+
+                                if root.msg.send-state == 2: Text {
+                                    text: "发送失败";
+                                    color: root.msg.is-own ? #ffd6d6 : Theme.danger;
+                                    font-size: 10.5px;
+                                    font-weight: 600;
+                                }
+
+                                Text {
+                                    text: root.msg.timestamp;
+                                    color: root.msg.is-own ? Theme.bubble-own-meta : Theme.text-muted;
+                                    font-size: 10.5px;
+                                }
+                            }
+                        }
+                    }
+
+                    // 独立可点击的表情回应胶囊列表
+                    if root.msg.reactions.length > 0: HorizontalLayout {
+                        spacing: 5px;
+                        alignment: root.msg.is-own ? end : start;
+
+                        for reaction in root.msg.reactions: ReactionChip {
+                            reaction: reaction;
+                            clicked => {
+                                root.react-clicked(root.msg.event-id, reaction.key);
+                            }
+                        }
+                    }
+                }
+
+                // 对方消息右侧悬停工具条
+                if !root.msg.is-own && hover-bubble.has-hover && root.msg.event-id != "" && root.msg.kind != 4: VerticalLayout {
+                    horizontal-stretch: 0;
+                    alignment: center;
+                    FloatingActionBar {
+                        can-edit: false;
+                        can-copy: root.msg.kind == 0 && root.msg.body != "";
+                        can-redact: false;
+                        reply => { root.reply-clicked(root.msg.event-id, root.msg.sender-name, root.msg.body); }
+                        edit => {}
+                        copy => { root.copy-clicked(root.msg.body); }
+                        react(emoji) => { root.react-clicked(root.msg.event-id, emoji); }
+                        redact => {}
+                    }
+                }
+
+                // 对方消息：右侧弹性空白将其推至版心最左
+                if !root.msg.is-own: Rectangle {
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+    }
+
+    // ==================== 风格二：Apple 极简紧凑信息流（确定宽度居中版心 + 右上角浮层操作栏） ====================
+    if root.msg.kind != 2 && root.msg.kind != 5 && root.layout-mode == LayoutMode.compact: Rectangle {
+        background: transparent;
+        height: compact-row.preferred-height;
+
+        compact-card := Rectangle {
+            width: min(parent.width - 32px, 828px);
+            x: (parent.width - self.width) / 2;
+            height: parent.height;
+            border-radius: Theme.radius-md;
+            background: hover-compact.has-hover ? Theme.bg-surface : transparent;
+            animate background {
+                duration: 160ms;
+                easing: cubic-bezier(0.25, 0.1, 0.25, 1.0);
+            }
+
+            hover-compact := TouchArea {
+                width: 100%;
+                height: 100%;
+                mouse-cursor: default;
+            }
+
+            compact-row := HorizontalLayout {
+                width: 100%;
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: root.msg.is-grouped ? 4px : 10px;
+                padding-bottom: root.msg.is-grouped ? 4px : 8px;
+                spacing: 12px;
+
+                // 左侧固定 36px 头像/时间列
+                Rectangle {
+                    horizontal-stretch: 0;
+                    width: 36px;
+                    height: root.msg.is-grouped ? 20px : 38px;
+
+                    if !root.msg.is-grouped: Avatar {
+                        y: 2px;
+                        size: 36px;
+                        letter: root.msg.avatar-letter;
+                        bg-color: root.msg.sender-color;
+                        has-image: root.msg.has-avatar;
+                        avatar-image: root.msg.avatar-image;
+                    }
+
+                    if root.msg.is-grouped && hover-compact.has-hover: Text {
+                        y: 3px;
+                        width: 36px;
+                        text: root.msg.timestamp;
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                        horizontal-alignment: right;
+                    }
+                }
+
+                // 右侧正文列
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 5px;
+
+                    if !root.msg.is-grouped: HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+
+                        Text {
+                            text: root.msg.sender-name;
+                            color: Theme.text-primary;
+                            font-size: 13.5px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.msg.timestamp;
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                        }
+                        if root.msg.is-edited: Text {
+                            text: "已编辑";
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                        }
+                        if root.msg.send-state == 1: Text {
+                            text: "发送中";
+                            color: Theme.accent;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                        }
+                        if root.msg.send-state == 2: Text {
+                            text: "发送失败";
+                            color: Theme.danger;
+                            font-size: 11px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    if root.msg.reply-preview != "": Rectangle {
+                        border-radius: Theme.radius-sm;
+                        clip: true;
+                        background: Theme.bg-surface-elevated;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 10px;
+                            padding-top: 5px;
+                            padding-bottom: 5px;
+                            spacing: 8px;
+
+                            Rectangle {
+                                horizontal-stretch: 0;
+                                width: 2.5px;
+                                border-radius: 1.25px;
+                                background: Theme.accent;
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: root.msg.reply-sender + "：" + root.msg.reply-preview;
+                                color: Theme.text-secondary;
+                                font-size: 12px;
+                                overflow: elide;
+                                wrap: no-wrap;
+                            }
+                        }
+                    }
+
+                    if root.msg.kind == 1 && !root.msg.has-image: Rectangle {
+                        width: 180px;
+                        height: 110px;
+                        border-radius: Theme.radius-md;
+                        background: Theme.bg-surface-elevated;
+
+                        Text {
+                            width: 100%;
+                            height: 100%;
+                            text: "图片加载中...";
+                            color: Theme.text-muted;
+                            font-size: 12px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    if root.msg.kind == 1 && root.msg.has-image: Rectangle {
+                        border-radius: Theme.radius-md;
+                        clip: true;
+                        width: root.msg.display-width * 1px;
+                        height: root.msg.display-height * 1px;
+                        background: Theme.bg-surface-elevated;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        c-img-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.image-clicked(root.msg.media-image, root.msg.body);
+                            }
+                        }
+
+                        Image {
+                            x: c-img-ta.has-hover ? -2px : 0px;
+                            y: c-img-ta.has-hover ? -2px : 0px;
+                            width: parent.width + (c-img-ta.has-hover ? 4px : 0px);
+                            height: parent.height + (c-img-ta.has-hover ? 4px : 0px);
+                            source: root.msg.media-image;
+                            image-fit: cover;
+                            animate x, y, width, height {
+                                duration: 300ms;
+                                easing: cubic-bezier(0.25, 0.1, 0.25, 1.0);
+                            }
+                        }
+                    }
+
+                    if root.msg.kind == 3: HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            VerticalLayout {
+                                alignment: center;
+                                AppIcon {
+                                    name: "lock";
+                                    size: 14px;
+                                    icon-color: Theme.warning;
+                                }
+                            }
+                            Text {
+                                text: "暂时无法查看此加密消息";
+                                color: Theme.text-secondary;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        AppButton {
+                            label: "使用恢复密钥";
+                            icon: "key";
+                            variant: "secondary";
+                            btn-height: 28px;
+                            clicked => { root.open-recovery-clicked(); }
+                        }
+                    }
+
+                    if root.msg.kind == 4: Text {
+                        text: "该消息已撤回";
+                        color: Theme.text-muted;
+                        font-size: 13px;
+                        font-italic: true;
+                    }
+
+                    if root.msg.kind == 0 && root.msg.body != "": Text {
+                        text: root.msg.body;
+                        color: Theme.text-primary;
+                        font-size: Theme.message-font-size;
+                        font-weight: 400;
+                        wrap: word-wrap;
+                    }
+
+                    if root.msg.reactions.length > 0: HorizontalLayout {
+                        spacing: 5px;
+                        alignment: start;
+
+                        for reaction in root.msg.reactions: ReactionChip {
+                            reaction: reaction;
+                            clicked => {
+                                root.react-clicked(root.msg.event-id, reaction.key);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 绝对悬浮于右上角的操作工具栏，彻底零抖动
+            if hover-compact.has-hover && root.msg.event-id != "" && root.msg.kind != 4: FloatingActionBar {
+                x: parent.width - self.width - 12px;
+                y: 4px;
+                can-edit: root.msg.is-editable;
+                can-copy: root.msg.kind == 0 && root.msg.body != "";
+                can-redact: root.msg.is-own;
+                reply => { root.reply-clicked(root.msg.event-id, root.msg.sender-name, root.msg.body); }
+                edit => { root.edit-clicked(root.msg.event-id, root.msg.body); }
+                copy => { root.copy-clicked(root.msg.body); }
+                react(emoji) => { root.react-clicked(root.msg.event-id, emoji); }
+                redact => { root.redact-clicked(root.msg.event-id); }
+            }
+        }
+    }
+}

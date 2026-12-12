@@ -1,0 +1,64 @@
+export global Theme {
+    // 默认采用 Apple 标志性浅灰白极简模式，支持平滑切换至 Apple 深色模式
+    in-out property <bool> dark-mode: false;
+    // 消息正文动态字号（跟随「外观与显示 -> 消息字号」实时缩放）
+    in-out property <length> message-font-size: 13.5px;
+
+    // 背景层级（纯平无渐变，克制黑白灰）
+    out property <color> bg-app: dark-mode ? #000000 : #f5f5f7;
+    out property <color> bg-sidebar: dark-mode ? #161618 : #ffffff;
+    out property <color> bg-surface: dark-mode ? #1c1c1e : #ffffff;
+    out property <color> bg-surface-elevated: dark-mode ? #2c2c2e : #f5f5f7;
+    out property <color> bg-hover: dark-mode ? #2c2c2e : #ececef;
+    out property <color> bg-pressed: dark-mode ? #3a3a3c : #e2e2e7;
+    out property <color> bg-selected: dark-mode ? #0a84ff22 : #0071e314;
+    out property <color> bg-input: dark-mode ? #242426 : #f5f5f7;
+    out property <color> bg-overlay: dark-mode ? #00000099 : #1d1d1f52;
+
+    // 精致 1px 边框与分割线
+    out property <color> border: dark-mode ? #2c2c2e : #e5e5ea;
+    out property <color> border-strong: dark-mode ? #3a3a3c : #d2d2d7;
+
+    // 文字层级（Apple 标准字色）
+    out property <color> text-primary: dark-mode ? #f5f5f7 : #1d1d1f;
+    out property <color> text-secondary: dark-mode ? #a1a1a6 : #6e6e73;
+    out property <color> text-muted: dark-mode ? #6e6e73 : #86868b;
+
+    // Apple 蓝品牌强调色
+    out property <color> accent: dark-mode ? #0a84ff : #0071e3;
+    out property <color> accent-hover: dark-mode ? #2b95ff : #0077ed;
+    out property <color> accent-pressed: dark-mode ? #006ee6 : #0062c4;
+    out property <color> accent-soft: dark-mode ? #0a84ff24 : #0071e314;
+    out property <color> text-on-accent: #ffffff;
+
+    // 气泡颜色（类 iMessage 极简质感）
+    out property <color> bubble-own: dark-mode ? #0a84ff : #0071e3;
+    out property <color> bubble-own-text: #ffffff;
+    out property <color> bubble-own-meta: #ffffffcc;
+    out property <color> bubble-own-quote: #ffffff26;
+    out property <color> bubble-other: dark-mode ? #1c1c1e : #ffffff;
+    out property <color> bubble-other-border: dark-mode ? #2c2c2e : #e5e5ea;
+
+    // Apple 语义状态色
+    out property <color> success: dark-mode ? #30d158 : #34c759;
+    out property <color> warning: dark-mode ? #ff9f0a : #ff9500;
+    out property <color> danger: dark-mode ? #ff453a : #ff3b30;
+    out property <color> danger-soft: dark-mode ? #ff453a24 : #ff3b3014;
+    out property <color> warning-soft: dark-mode ? #ff9f0a24 : #ff950016;
+
+    // 微妙阴影（严格遵守 shadow-[0_4px_12px_rgba(0,0,0,0.08)]）
+    out property <color> shadow-subtle: dark-mode ? #00000040 : #00000014;
+    out property <color> shadow-card: dark-mode ? #00000055 : #00000012;
+
+    // 精致圆角阶梯
+    out property <length> radius-sm: 8px;
+    out property <length> radius-md: 12px;
+    out property <length> radius-lg: 16px;
+    out property <length> radius-xl: 20px;
+    out property <length> radius-pill: 999px;
+
+    // 统一布局基准尺寸
+    out property <length> header-height: 56px;
+    out property <length> sidebar-width: 288px;
+    out property <length> inspector-width: 296px;
+}
