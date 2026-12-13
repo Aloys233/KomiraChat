@@ -1,11 +1,16 @@
 use std::{
     collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
+use anyhow::{Context, Result};
 use matrix_sdk::{
-    Client,
-    media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
+    Client, StoreSizes,
+    media::{
+        MediaFormat, MediaRequestParameters, MediaRetentionPolicy, MediaThumbnailSettings,
+    },
     ruma::{
         OwnedMxcUri, UInt,
         api::client::media::get_content_thumbnail::v3::Method,
@@ -13,7 +18,7 @@ use matrix_sdk::{
     },
 };
 use tokio::sync::Mutex;
-use tracing::debug;
+use tracing::{debug, warn};
 
 use crate::bridge::DecodedImage;
 
@@ -146,6 +151,125 @@ impl MediaCache {
         self.finish_fetch(&cache_key, decoded.clone()).await;
         decoded
     }
+
+    /// 拉取并自动解密任意附件内容（文件 / 音频 / 视频 / 原图），保存到目标路径。
+    pub async fn download_media_to_path(
+        &self,
+        client: &Client,
+        source: MediaSource,
+        dest_path: &Path,
+    ) -> Result<usize> {
+        let request = MediaRequestParameters {
+            source,
+            format: MediaFormat::File,
+        };
+        let bytes = client
+            .media()
+            .get_media_content(&request, true)
+            .await
+            .context("failed to download media content from homeserver")?;
+        if let Some(parent) = dest_path.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .with_context(|| format!("failed to create directory {}", parent.display()))?;
+        }
+        tokio::fs::write(dest_path, &bytes)
+            .await
+            .with_context(|| format!("failed to write media file {}", dest_path.display()))?;
+        Ok(bytes.len())
+    }
+
+    /// 将用户配置的磁盘媒体缓存保留策略应用到 SDK 的 SQLite `MediaStore`。
+    pub async fn apply_retention_policy(
+        client: &Client,
+        max_cache_mb: u32,
+        expiry_days: u32,
+    ) {
+        let max_bytes = u64::from(max_cache_mb.max(32)) * 1024 * 1024;
+        let max_file_bytes = (max_bytes / 4).max(16 * 1024 * 1024);
+        let expiry = Duration::from_secs(u64::from(expiry_days.max(1)) * 86_400);
+
+        let mut policy = MediaRetentionPolicy::empty();
+        policy.max_cache_size = Some(max_bytes);
+        policy.max_file_size = Some(max_file_bytes);
+        policy.last_access_expiry = Some(expiry);
+        policy.cleanup_frequency = Some(Duration::from_secs(3600));
+        if let Err(err) = client.media().set_media_retention_policy(policy).await {
+            warn!(?err, "failed to set SDK media retention policy");
+        }
+    }
+
+    /// 立即触发 SDK 磁盘媒体缓存清理（过期项 + 超限项），并清空内存图片缓存。
+    pub async fn clear_all(&self, client: Option<&Client>) {
+        self.clear().await;
+        if let Some(client) = client {
+            // 先设置极短保留触发立即清空，再恢复策略由调用方负责
+            let mut purge_policy = MediaRetentionPolicy::empty();
+            purge_policy.max_cache_size = Some(1);
+            purge_policy.max_file_size = Some(1);
+            purge_policy.last_access_expiry = Some(Duration::from_secs(1));
+            purge_policy.cleanup_frequency = None;
+            let prev = client.media().media_retention_policy().await;
+            let _ = client.media().set_media_retention_policy(purge_policy).await;
+            if let Err(err) = client.media().clean().await {
+                warn!(?err, "failed to clean SDK disk media cache");
+            }
+            if let Ok(prev_policy) = prev {
+                let _ = client.media().set_media_retention_policy(prev_policy).await;
+            }
+        }
+    }
+
+    /// 查询 SDK 底层四大 SQLite 库的精细体积分布。
+    pub async fn measure_store_sizes(client: &Client) -> Option<StoreSizes> {
+        client.get_store_sizes().await.ok()
+    }
+}
+
+/// 推算保存下载文件的默认下载目录与不重名路径。
+pub fn default_download_path(suggested_name: &str) -> PathBuf {
+    let base_dir = directories::UserDirs::new()
+        .and_then(|u| u.download_dir().map(Path::to_path_buf))
+        .unwrap_or_else(std::env::temp_dir);
+
+    let sanitized: String = suggested_name
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | '\\' | '\0' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let clean_name = if sanitized.trim().is_empty() {
+        "komira_attachment".to_owned()
+    } else {
+        sanitized
+    };
+
+    let candidate = base_dir.join(&clean_name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let stem = Path::new(&clean_name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("attachment");
+    let ext = Path::new(&clean_name)
+        .extension()
+        .and_then(|s| s.to_str());
+    for n in 1..1000u32 {
+        let name = match ext {
+            Some(e) => format!("{stem}_{n}.{e}"),
+            None => format!("{stem}_{n}"),
+        };
+        let next = base_dir.join(name);
+        if !next.exists() {
+            return next;
+        }
+    }
+    candidate
 }
 
 async fn decode_image_bytes(bytes: Vec<u8>, max_dimension: u32) -> Option<DecodedImage> {

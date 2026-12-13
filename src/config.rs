@@ -2,7 +2,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use directories::ProjectDirs;
-use matrix_sdk::authentication::matrix::MatrixSession;
+use matrix_sdk::{
+    AuthSession,
+    authentication::{matrix::MatrixSession, oauth::OAuthSession},
+};
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 use zeroize::Zeroizing;
@@ -86,6 +89,26 @@ pub struct AppPreferences {
     pub auto_load_images: bool,
     pub history_page_size: u16,
     pub default_encrypted_rooms: bool,
+    /// 点击窗口关闭按钮时最小化到系统托盘并在后台继续同步（而非退出程序）。
+    pub close_to_tray: bool,
+    /// 登录系统后自动启动 KomiraChat。
+    pub launch_at_login: bool,
+    /// 启动时不显示主窗口，仅驻留系统托盘。
+    pub silent_start: bool,
+    /// 后台收到新消息时发送系统桌面弹窗通知。
+    pub enable_desktop_notifications: bool,
+    /// 可选 HTTP / HTTPS / SOCKS5 代理地址（留空表示直连；修改后对新会话或重启生效）。
+    pub proxy_url: String,
+    /// 严格端到端加密模式：仅向已验证设备发送房间密钥，并要求更严格的解密信任级别。
+    pub strict_e2ee_decryption: bool,
+    /// 启用话题串（Threads）模式，将话题内回复归入独立话题视图。
+    pub enable_threads: bool,
+    /// 启用后台自动回填历史消息（改善最新消息预览、未读定位与本地搜索覆盖率）。
+    pub auto_back_pagination: bool,
+    /// 本地媒体磁盘缓存上限（MB，默认 256 MB）。
+    pub media_cache_max_mb: u32,
+    /// 本地媒体磁盘缓存最长保留天数（天，默认 30 天）。
+    pub media_cache_expiry_days: u32,
     pub last_homeserver: String,
     pub last_username: String,
 }
@@ -106,6 +129,16 @@ impl Default for AppPreferences {
             auto_load_images: true,
             history_page_size: 30,
             default_encrypted_rooms: true,
+            close_to_tray: true,
+            launch_at_login: false,
+            silent_start: false,
+            enable_desktop_notifications: true,
+            proxy_url: String::new(),
+            strict_e2ee_decryption: false,
+            enable_threads: true,
+            auto_back_pagination: true,
+            media_cache_max_mb: 256,
+            media_cache_expiry_days: 30,
             last_homeserver: String::new(),
             last_username: String::new(),
         }
@@ -125,10 +158,41 @@ impl AppPreferences {
     }
 }
 
+/// 持久化存储的登录会话内容（同时兼容 Matrix 密码/SSO 会话与 OAuth 2.0 会话）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum StoredAuthData {
+    OAuth { oauth_session: OAuthSession },
+    Matrix { session: MatrixSession },
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredSession {
     pub homeserver: String,
-    pub session: MatrixSession,
+    #[serde(flatten)]
+    pub auth: StoredAuthData,
+}
+
+impl StoredSession {
+    pub fn from_auth_session(homeserver: String, auth_session: AuthSession) -> Self {
+        let auth = match auth_session {
+            AuthSession::Matrix(session) => StoredAuthData::Matrix { session },
+            AuthSession::OAuth(oauth_session) => StoredAuthData::OAuth {
+                oauth_session: *oauth_session,
+            },
+            _ => unreachable!("unsupported auth session variant"),
+        };
+        Self { homeserver, auth }
+    }
+
+    pub fn into_auth_session(self) -> AuthSession {
+        match self.auth {
+            StoredAuthData::Matrix { session } => AuthSession::Matrix(session),
+            StoredAuthData::OAuth { oauth_session } => {
+                AuthSession::OAuth(Box::new(oauth_session))
+            }
+        }
+    }
 }
 
 /// 加载后的会话与对应本地加密密钥库（SQLite）的解锁凭据。
@@ -142,6 +206,7 @@ pub struct LoadedSession {
 pub struct AppPaths {
     pub data_dir: PathBuf,
     pub store_dir: PathBuf,
+    pub search_index_dir: PathBuf,
     pub session_file: PathBuf,
     pub store_key_file: PathBuf,
     pub prefs_file: PathBuf,
@@ -154,6 +219,7 @@ impl AppPaths {
         let data_dir = project_dirs.data_local_dir().to_path_buf();
         let config_dir = project_dirs.config_dir().to_path_buf();
         let store_dir = data_dir.join("matrix_store");
+        let search_index_dir = data_dir.join("search_index");
         let session_file = data_dir.join("session.json");
         let store_key_file = data_dir.join(".store_key");
         let prefs_file = config_dir.join("preferences.json");
@@ -161,10 +227,13 @@ impl AppPaths {
         std::fs::create_dir_all(&data_dir).context("failed to create data directory")?;
         std::fs::create_dir_all(&config_dir).context("failed to create config directory")?;
         std::fs::create_dir_all(&store_dir).context("failed to create matrix store directory")?;
+        std::fs::create_dir_all(&search_index_dir)
+            .context("failed to create search index directory")?;
 
         Ok(Self {
             data_dir,
             store_dir,
+            search_index_dir,
             session_file,
             store_key_file,
             prefs_file,
@@ -356,6 +425,17 @@ impl AppPaths {
         tokio::fs::create_dir_all(&self.store_dir)
             .await
             .context("failed to recreate matrix_store")?;
+        if tokio::fs::try_exists(&self.search_index_dir)
+            .await
+            .unwrap_or(false)
+        {
+            tokio::fs::remove_dir_all(&self.search_index_dir)
+                .await
+                .context("failed to clear search_index")?;
+        }
+        tokio::fs::create_dir_all(&self.search_index_dir)
+            .await
+            .context("failed to recreate search_index")?;
         Ok(())
     }
 
@@ -448,6 +528,9 @@ mod tests {
         assert!(prefs.auto_load_images);
         assert_eq!(prefs.history_page_size, 30);
         assert!(prefs.default_encrypted_rooms);
+        assert!(prefs.close_to_tray);
+        assert!(!prefs.launch_at_login);
+        assert!(!prefs.silent_start);
 
         let json = serde_json::to_string(&prefs).expect("serialize prefs");
         let parsed: AppPreferences = serde_json::from_str(&json).expect("deserialize prefs");
@@ -463,6 +546,8 @@ mod tests {
         assert_eq!(parsed.layout_mode, PrefLayoutMode::Compact);
         assert_eq!(parsed.history_page_size, 30);
         assert!(parsed.send_markdown);
+        assert!(parsed.close_to_tray);
+        assert!(!parsed.launch_at_login);
 
         parsed.font_scale = PrefFontScale::Large;
         parsed.use_24h_time = false;

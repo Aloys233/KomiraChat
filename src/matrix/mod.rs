@@ -1,4 +1,11 @@
+pub mod auth;
 pub mod engine;
+mod engine_ext;
 pub mod media;
+pub mod qr;
+pub mod room_ops;
+pub mod search_and_discovery;
+pub mod security;
+pub mod spaces;
 pub mod timeline_mapper;
 pub mod verification;

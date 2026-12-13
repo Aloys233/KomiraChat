@@ -34,6 +34,7 @@ component SettingsNavItem inherits Rectangle {
         VerticalLayout {
             horizontal-stretch: 0;
             alignment: center;
+            padding-top: 2px;
             AppIcon {
                 name: root.icon;
                 size: 16px;
@@ -86,7 +87,6 @@ component SegmentChoice inherits Rectangle {
     callback clicked();
 
     horizontal-stretch: 1;
-    height: 28px;
     border-radius: 6px;
     background: root.active ? Theme.bg-surface : (ta.has-hover ? Theme.bg-hover : transparent);
     drop-shadow-blur: root.active ? 4px : 0px;
@@ -110,6 +110,7 @@ component SegmentChoice inherits Rectangle {
 
         if root.icon != "": VerticalLayout {
             alignment: center;
+            padding-top: 2px;
             AppIcon {
                 name: root.icon;
                 size: 13px;
@@ -221,9 +222,9 @@ component StatusBadgeRow inherits HorizontalLayout {
 }
 
 export component SettingsDialog inherits Rectangle {
-    in property <string> app-version: "0.1.0";
+    in property <string> app-version: "0.1.1";
 
-    // 当前选中的导航标签页：0 账户 | 1 外观 | 2 消息 | 3 隐私与安全 | 4 存储与缓存 | 5 关于
+    // 当前选中的导航标签页：0 账户 | 1 通用与启动 | 2 外观 | 3 消息 | 4 隐私与安全 | 5 存储与缓存 | 6 关于
     in-out property <int> active-tab: 0;
 
     // 账户与个人资料
@@ -253,6 +254,17 @@ export component SettingsDialog inherits Rectangle {
     in-out property <bool> auto-load-images: true;
     in-out property <int> history-page-size: 30;
     in-out property <bool> default-encrypted-rooms: true;
+    in-out property <bool> close-to-tray: true;
+    in-out property <bool> launch-at-login: false;
+    in-out property <bool> silent-start: false;
+    in-out property <bool> desktop-notifications: true;
+    in-out property <string> proxy-url: "";
+    in-out property <bool> strict-e2ee: false;
+    in-out property <bool> enable-threads: true;
+    in-out property <bool> auto-back-pagination: true;
+    in-out property <int> media-cache-max-mb: 256;
+    in-out property <int> media-cache-expiry-days: 30;
+    in-out property <string> keyword-draft: "";
 
     // 安全与设备信息
     in property <string> homeserver: "";
@@ -267,11 +279,14 @@ export component SettingsDialog inherits Rectangle {
     in property <string> store-protection-label: "";
     in property <bool> store-protection-ok: false;
     in property <[DeviceItemData]> own-devices: [];
+    in property <[string]> ignored-users: [];
+    in property <[string]> notification-keywords: [];
 
     // 存储与缓存统计
     in property <string> config-path: "";
     in property <string> data-path: "";
     in property <string> store-size: "";
+    in property <string> store-breakdown: "";
     in property <string> media-cache: "";
 
     // 回调
@@ -293,6 +308,21 @@ export component SettingsDialog inherits Rectangle {
     callback set-auto-load-images(bool);
     callback set-history-page-size(int);
     callback set-default-encrypted-rooms(bool);
+    callback set-close-to-tray(bool);
+    callback set-launch-at-login(bool);
+    callback set-silent-start(bool);
+    callback set-desktop-notifications(bool);
+    callback save-proxy-url(string);
+    callback set-strict-e2ee(bool);
+    callback set-enable-threads(bool);
+    callback set-auto-back-pagination(bool);
+    callback set-media-cache-max-mb(int);
+    callback set-media-cache-expiry-days(int);
+    callback add-notification-keyword(string);
+    callback remove-notification-keyword(string);
+    callback unignore-user(string);
+    callback open-device-manage(string, string, bool);
+    callback open-key-transfer();
     callback refresh-info();
     callback open-recovery-dialog();
     callback start-self-verification();
@@ -383,29 +413,26 @@ export component SettingsDialog inherits Rectangle {
                             clicked => { root.active-tab = 0; }
                         }
                         SettingsNavItem {
-                            icon: "sliders";
-                            label: "外观与显示";
+                            icon: "settings";
+                            label: "通用与启动";
                             active: root.active-tab == 1;
                             clicked => { root.active-tab = 1; }
                         }
                         SettingsNavItem {
-                            icon: "bubble";
-                            label: "消息与聊天";
+                            icon: "sliders";
+                            label: "外观与显示";
                             active: root.active-tab == 2;
                             clicked => { root.active-tab = 2; }
                         }
                         SettingsNavItem {
-                            icon: "shield";
-                            label: "隐私与安全";
+                            icon: "bubble";
+                            label: "消息与聊天";
                             active: root.active-tab == 3;
-                            clicked => {
-                                root.active-tab = 3;
-                                root.refresh-info();
-                            }
+                            clicked => { root.active-tab = 3; }
                         }
                         SettingsNavItem {
-                            icon: "database";
-                            label: "存储与缓存";
+                            icon: "shield";
+                            label: "隐私与安全";
                             active: root.active-tab == 4;
                             clicked => {
                                 root.active-tab = 4;
@@ -413,10 +440,19 @@ export component SettingsDialog inherits Rectangle {
                             }
                         }
                         SettingsNavItem {
+                            icon: "database";
+                            label: "存储与缓存";
+                            active: root.active-tab == 5;
+                            clicked => {
+                                root.active-tab = 5;
+                                root.refresh-info();
+                            }
+                        }
+                        SettingsNavItem {
                             icon: "info-circle";
                             label: "关于";
-                            active: root.active-tab == 5;
-                            clicked => { root.active-tab = 5; }
+                            active: root.active-tab == 6;
+                            clicked => { root.active-tab = 6; }
                         }
                     }
 
@@ -464,10 +500,11 @@ export component SettingsDialog inherits Rectangle {
                         Text {
                             horizontal-stretch: 1;
                             text: root.active-tab == 0 ? "账户与资料"
-                                : (root.active-tab == 1 ? "外观与显示"
-                                : (root.active-tab == 2 ? "消息与聊天"
-                                : (root.active-tab == 3 ? "隐私与安全"
-                                : (root.active-tab == 4 ? "存储与缓存" : "关于 KomiraChat"))));
+                                : (root.active-tab == 1 ? "通用与启动"
+                                : (root.active-tab == 2 ? "外观与显示"
+                                : (root.active-tab == 3 ? "消息与聊天"
+                                : (root.active-tab == 4 ? "隐私与安全"
+                                : (root.active-tab == 5 ? "存储与缓存" : "关于 KomiraChat")))));
                             color: Theme.text-primary;
                             font-size: 15px;
                             font-weight: 600;
@@ -705,8 +742,94 @@ export component SettingsDialog inherits Rectangle {
                             }
                         }
 
-                        // ==================== Tab 1: 外观与显示 ====================
+                        // ==================== Tab 1: 通用与启动 ====================
                         if root.active-tab == 1: VerticalLayout {
+                            spacing: 14px;
+
+                            SettingsSectionTitle { text: "后台运行"; }
+
+                            SettingsCard {
+                                AppSwitch {
+                                    label: "关闭窗口时最小化到托盘";
+                                    description: "点击关闭按钮后程序继续在后台同步消息，可从系统托盘重新打开或退出；关闭后点击关闭按钮将直接退出";
+                                    checked <=> root.close-to-tray;
+                                    toggled(v) => { root.set-close-to-tray(v); }
+                                }
+                            }
+
+                            SettingsSectionTitle { text: "启动"; }
+
+                            SettingsCard {
+                                AppSwitch {
+                                    label: "开机自启动";
+                                    description: "登录系统后自动启动 KomiraChat";
+                                    checked <=> root.launch-at-login;
+                                    toggled(v) => { root.set-launch-at-login(v); }
+                                }
+                                SettingsDivider {}
+                                AppSwitch {
+                                    label: "静默启动";
+                                    description: "启动时不显示主窗口，仅驻留系统托盘（托盘不可用时仍会显示窗口）";
+                                    checked <=> root.silent-start;
+                                    toggled(v) => { root.set-silent-start(v); }
+                                }
+                                SettingsDivider {}
+                                AppSwitch {
+                                    label: "桌面系统消息通知";
+                                    description: "收到未静音房间的新消息时，通过系统通知中心弹窗提醒";
+                                    checked <=> root.desktop-notifications;
+                                    toggled(v) => { root.set-desktop-notifications(v); }
+                                }
+                            }
+
+                            SettingsSectionTitle { text: "网络代理（HTTP / SOCKS5）"; }
+
+                            SettingsCard {
+                                Text {
+                                    text: "留空为直连；支持 http://、https://、socks5://，保存后重启生效";
+                                    color: Theme.text-secondary;
+                                    font-size: 11.5px;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    AppInput {
+                                        horizontal-stretch: 1;
+                                        text <=> root.proxy-url;
+                                        leading-icon: "globe";
+                                        placeholder: "例如 socks5://127.0.0.1:1080 或 http://127.0.0.1:7890";
+                                        clearable: true;
+                                    }
+                                    AppButton {
+                                        label: "保存代理";
+                                        variant: "primary";
+                                        btn-height: 38px;
+                                        clicked => { root.save-proxy-url(root.proxy-url); }
+                                    }
+                                }
+                            }
+
+                            SettingsSectionTitle { text: "同步引擎特性"; }
+
+                            SettingsCard {
+                                AppSwitch {
+                                    label: "启用话题串（Threads）模式";
+                                    description: "开启后支持独立话题时间线与话题订阅（重启后生效）";
+                                    checked <=> root.enable-threads;
+                                    toggled(v) => { root.set-enable-threads(v); }
+                                }
+                                SettingsDivider {}
+                                AppSwitch {
+                                    label: "后台自动回填历史消息";
+                                    description: "在后台自动补齐房间历史以提升本地搜索覆盖率与最新消息精度（重启后生效）";
+                                    checked <=> root.auto-back-pagination;
+                                    toggled(v) => { root.set-auto-back-pagination(v); }
+                                }
+                            }
+                        }
+
+                        // ==================== Tab 2: 外观与显示 ====================
+                        if root.active-tab == 2: VerticalLayout {
                             spacing: 14px;
 
                             SettingsSectionTitle { text: "主题与布局"; }
@@ -923,8 +1046,8 @@ export component SettingsDialog inherits Rectangle {
                             }
                         }
 
-                        // ==================== Tab 2: 消息与聊天 ====================
-                        if root.active-tab == 2: VerticalLayout {
+                        // ==================== Tab 3: 消息与聊天 ====================
+                        if root.active-tab == 3: VerticalLayout {
                             spacing: 14px;
 
                             SettingsSectionTitle { text: "消息编辑与发送"; }
@@ -1005,10 +1128,62 @@ export component SettingsDialog inherits Rectangle {
                                     toggled(v) => { root.set-auto-load-images(v); }
                                 }
                             }
+
+                            SettingsSectionTitle { text: "全局关键词提醒"; }
+
+                            SettingsCard {
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    AppInput {
+                                        horizontal-stretch: 1;
+                                        text <=> root.keyword-draft;
+                                        placeholder: "输入触发提醒的关键词（如项目名、昵称）";
+                                        accepted => {
+                                            if root.keyword-draft != "" {
+                                                root.add-notification-keyword(root.keyword-draft);
+                                                root.keyword-draft = "";
+                                            }
+                                        }
+                                    }
+                                    AppButton {
+                                        label: "添加";
+                                        variant: "primary";
+                                        btn-height: 38px;
+                                        disabled: root.keyword-draft == "";
+                                        clicked => {
+                                            root.add-notification-keyword(root.keyword-draft);
+                                            root.keyword-draft = "";
+                                        }
+                                    }
+                                }
+
+                                if root.notification-keywords.length == 0: Text {
+                                    text: "暂未设置全局关键词提醒。";
+                                    color: Theme.text-muted;
+                                    font-size: 12px;
+                                }
+
+                                for kw in root.notification-keywords: HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: "• " + kw;
+                                        color: Theme.text-primary;
+                                        font-size: 12.5px;
+                                        vertical-alignment: center;
+                                    }
+                                    AppButton {
+                                        label: "移除";
+                                        variant: "ghost";
+                                        btn-height: 24px;
+                                        clicked => { root.remove-notification-keyword(kw); }
+                                    }
+                                }
+                            }
                         }
 
-                        // ==================== Tab 3: 隐私与安全 ====================
-                        if root.active-tab == 3: VerticalLayout {
+                        // ==================== Tab 4: 隐私与安全 ====================
+                        if root.active-tab == 4: VerticalLayout {
                             spacing: 14px;
 
                             SettingsSectionTitle { text: "隐私偏好"; }
@@ -1026,6 +1201,13 @@ export component SettingsDialog inherits Rectangle {
                                     description: "阅读消息后向对方显示已读状态";
                                     checked <=> root.send-read-receipts;
                                     toggled(v) => { root.set-send-read-receipts(v); }
+                                }
+                                SettingsDivider {}
+                                AppSwitch {
+                                    label: "严格端到端加密模式";
+                                    description: "开启后仅向已验证的受信任设备发送房间密钥（重启后生效）";
+                                    checked <=> root.strict-e2ee;
+                                    toggled(v) => { root.set-strict-e2ee(v); }
                                 }
                             }
 
@@ -1101,6 +1283,14 @@ export component SettingsDialog inherits Rectangle {
                                         btn-height: 34px;
                                         clicked => { root.open-recovery-dialog(); }
                                     }
+
+                                    AppButton {
+                                        label: "导出/导入密钥";
+                                        icon: "download";
+                                        variant: "secondary";
+                                        btn-height: 34px;
+                                        clicked => { root.open-key-transfer(); }
+                                    }
                                 }
                             }
 
@@ -1167,24 +1357,63 @@ export component SettingsDialog inherits Rectangle {
                                             }
                                         }
 
-                                        if !dev.is-current && dev.has-e2ee-keys: VerticalLayout {
+                                        VerticalLayout {
                                             horizontal-stretch: 0;
                                             alignment: center;
-                                            AppButton {
-                                                label: dev.is-verified ? "重新验证" : "验证设备";
-                                                icon: "shield";
-                                                variant: dev.is-verified ? "ghost" : "secondary";
-                                                btn-height: 28px;
-                                                clicked => { root.start-device-verification(dev.device-id); }
+                                            HorizontalLayout {
+                                                spacing: 6px;
+                                                if !dev.is-current && dev.has-e2ee-keys: AppButton {
+                                                    label: dev.is-verified ? "重验" : "验证";
+                                                    icon: "shield";
+                                                    variant: dev.is-verified ? "ghost" : "secondary";
+                                                    btn-height: 28px;
+                                                    clicked => { root.start-device-verification(dev.device-id); }
+                                                }
+                                                AppButton {
+                                                    label: "管理";
+                                                    variant: "ghost";
+                                                    btn-height: 28px;
+                                                    clicked => {
+                                                        root.open-device-manage(dev.device-id, dev.display-name, dev.is-current);
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
+
+                            SettingsSectionTitle { text: "已屏蔽的用户"; }
+
+                            SettingsCard {
+                                if root.ignored-users.length == 0: Text {
+                                    text: "当前没有屏蔽任何用户。";
+                                    color: Theme.text-muted;
+                                    font-size: 12px;
+                                }
+
+                                for uid in root.ignored-users: HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: uid;
+                                        color: Theme.text-primary;
+                                        font-size: 12.5px;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    AppButton {
+                                        label: "取消屏蔽";
+                                        variant: "secondary";
+                                        btn-height: 26px;
+                                        clicked => { root.unignore-user(uid); }
+                                    }
+                                }
+                            }
                         }
 
-                        // ==================== Tab 4: 存储与缓存 ====================
-                        if root.active-tab == 4: VerticalLayout {
+                        // ==================== Tab 5: 存储与缓存 ====================
+                        if root.active-tab == 5: VerticalLayout {
                             spacing: 14px;
 
                             HorizontalLayout {
@@ -1217,9 +1446,12 @@ export component SettingsDialog inherits Rectangle {
                                             font-weight: 500;
                                         }
                                         Text {
-                                            text: "包含本机保存的聊天记录与加密数据";
+                                            text: root.store-breakdown != ""
+                                                ? root.store-breakdown
+                                                : "包含本机保存的聊天记录与加密数据";
                                             color: Theme.text-secondary;
                                             font-size: 11.5px;
+                                            wrap: word-wrap;
                                         }
                                     }
 
@@ -1263,6 +1495,87 @@ export component SettingsDialog inherits Rectangle {
                                             variant: "secondary";
                                             btn-height: 30px;
                                             clicked => { root.clear-media-cache(); }
+                                        }
+                                    }
+                                }
+
+                                SettingsDivider {}
+
+                                VerticalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: "磁盘媒体缓存上限";
+                                        color: Theme.text-primary;
+                                        font-size: 13px;
+                                        font-weight: 500;
+                                    }
+                                    Rectangle {
+                                        height: 34px;
+                                        border-radius: Theme.radius-sm;
+                                        background: Theme.bg-input;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        HorizontalLayout {
+                                            padding: 2px;
+                                            spacing: 2px;
+                                            SegmentChoice {
+                                                label: "128 MB";
+                                                active: root.media-cache-max-mb == 128;
+                                                clicked => { root.set-media-cache-max-mb(128); }
+                                            }
+                                            SegmentChoice {
+                                                label: "256 MB";
+                                                active: root.media-cache-max-mb == 256;
+                                                clicked => { root.set-media-cache-max-mb(256); }
+                                            }
+                                            SegmentChoice {
+                                                label: "512 MB";
+                                                active: root.media-cache-max-mb == 512;
+                                                clicked => { root.set-media-cache-max-mb(512); }
+                                            }
+                                            SegmentChoice {
+                                                label: "1 GB";
+                                                active: root.media-cache-max-mb == 1024;
+                                                clicked => { root.set-media-cache-max-mb(1024); }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                SettingsDivider {}
+
+                                VerticalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: "媒体缓存过期清理周期";
+                                        color: Theme.text-primary;
+                                        font-size: 13px;
+                                        font-weight: 500;
+                                    }
+                                    Rectangle {
+                                        height: 34px;
+                                        border-radius: Theme.radius-sm;
+                                        background: Theme.bg-input;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        HorizontalLayout {
+                                            padding: 2px;
+                                            spacing: 2px;
+                                            SegmentChoice {
+                                                label: "7 天";
+                                                active: root.media-cache-expiry-days == 7;
+                                                clicked => { root.set-media-cache-expiry-days(7); }
+                                            }
+                                            SegmentChoice {
+                                                label: "30 天";
+                                                active: root.media-cache-expiry-days == 30;
+                                                clicked => { root.set-media-cache-expiry-days(30); }
+                                            }
+                                            SegmentChoice {
+                                                label: "90 天";
+                                                active: root.media-cache-expiry-days == 90;
+                                                clicked => { root.set-media-cache-expiry-days(90); }
+                                            }
                                         }
                                     }
                                 }
@@ -1322,29 +1635,19 @@ export component SettingsDialog inherits Rectangle {
                             }
                         }
 
-                        // ==================== Tab 5: 关于 ====================
-                        if root.active-tab == 5: VerticalLayout {
+                        // ==================== Tab 6: 关于 ====================
+                        if root.active-tab == 6: VerticalLayout {
                             spacing: 14px;
 
                             SettingsCard {
                                 HorizontalLayout {
                                     alignment: center;
                                     padding-top: 6px;
-                                    Rectangle {
-                                        width: 58px;
-                                        height: 58px;
-                                        border-radius: 16px;
-                                        background: Theme.accent-soft;
-                                        border-width: 1px;
-                                        border-color: Theme.border;
-
-                                        AppIcon {
-                                            x: (parent.width - self.width) / 2;
-                                            y: (parent.height - self.height) / 2;
-                                            name: "brand";
-                                            size: 28px;
-                                            icon-color: Theme.accent;
-                                        }
+                                    Image {
+                                        width: 60px;
+                                        height: 60px;
+                                        source: @image-url("../assets/logo.png");
+                                        image-fit: contain;
                                     }
                                 }
 

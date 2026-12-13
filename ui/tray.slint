@@ -1,0 +1,27 @@
+import { Theme } from "styles/theme.slint";
+
+// 系统托盘图标与右键菜单。图标由 Rust 侧绘制并通过 tray-image 注入。
+export component AppTray inherits SystemTrayIcon {
+    in property <image> tray-image;
+
+    callback show-requested();
+    callback quit-requested();
+
+    icon: root.tray-image;
+    tooltip: "KomiraChat";
+    title: "KomiraChat";
+
+    clicked => { root.show-requested(); }
+
+    Menu {
+        MenuItem {
+            title: "显示主窗口";
+            activated => { root.show-requested(); }
+        }
+        MenuSeparator {}
+        MenuItem {
+            title: "退出 KomiraChat";
+            activated => { root.quit-requested(); }
+        }
+    }
+}

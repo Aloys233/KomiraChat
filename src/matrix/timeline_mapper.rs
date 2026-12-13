@@ -1,24 +1,27 @@
-use std::sync::Arc;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use matrix_sdk::ruma::{
-    OwnedMxcUri,
+    OwnedEventId, OwnedMxcUri,
     events::{
         StateEventContentChange,
         room::{MediaSource, message::MessageType},
     },
 };
 use matrix_sdk_ui::timeline::{
-    AnyOtherStateEventContentChange, EmbeddedEvent, EventSendState, EventTimelineItem,
-    InReplyToDetails, LatestEventValue, MembershipChange, MsgLikeKind, TimelineDetails,
-    TimelineItem, TimelineItemContent, TimelineItemKind, VirtualTimelineItem,
+    AnyOtherStateEventContentChange, EmbeddedEvent, EncryptedMessage, EventSendState,
+    EventTimelineItem, InReplyToDetails, LatestEventValue, MembershipChange, MsgLikeKind,
+    TimelineDetails, TimelineItem, TimelineItemContent, TimelineItemKind, VirtualTimelineItem,
 };
 
 use crate::{
-    bridge::{DecodedImage, MessageSnapshot, ReactionSnapshot},
+    bridge::{DecodedImage, MessageSnapshot, PollOptionSnapshot, ReactionSnapshot},
     config::AppPreferences,
     format::{
-        avatar_initial, collapse_single_line, color_rgb_for_id, format_date_divider,
-        format_time_with_clock,
+        avatar_initial, collapse_single_line, color_rgb_for_id, format_byte_size,
+        format_date_divider, format_time_with_clock,
     },
 };
 
@@ -56,16 +59,28 @@ pub enum PendingMedia {
     },
 }
 
+/// 可供用户点击下载解密保存的附件元数据。
+#[derive(Debug, Clone)]
+pub struct DownloadableAttachment {
+    pub source: MediaSource,
+    pub filename: String,
+}
+
 pub struct MappedTimeline {
     pub messages: Vec<MessageSnapshot>,
     pub pending_media: Vec<PendingMedia>,
+    /// 处于 `TimelineDetails::Unavailable` 状态、需自动调用 `fetch_details_for_event` 补拉的事件 ID。
+    pub pending_reply_details: Vec<OwnedEventId>,
+    /// event_id -> 可下载附件来源与文件名。
+    pub downloadable_attachments: HashMap<String, DownloadableAttachment>,
     pub hit_start: bool,
 }
 
-/// 将 `TimelineItem` 列表映射为 Slint 渲染模型，同时计算连续同人消息合并 (`is_grouped`)。
+/// 将 `TimelineItem` 列表映射为 Slint 渲染模型，同时计算连续同人消息合并、未读分割线、已读回执、投票与附件元数据。
 pub fn map_timeline_items<F>(
     items: &[Arc<TimelineItem>],
     own_user_id: Option<&str>,
+    pinned_event_ids: &HashSet<String>,
     options: TimelineRenderOptions,
     lookup_image: F,
 ) -> MappedTimeline
@@ -74,6 +89,8 @@ where
 {
     let mut messages = Vec::with_capacity(items.len());
     let mut pending_media = Vec::new();
+    let mut pending_reply_details = Vec::new();
+    let mut downloadable_attachments = HashMap::new();
     let mut hit_start = false;
     let mut prev_sender: Option<(String, i64)> = None;
 
@@ -94,7 +111,13 @@ where
                     VirtualTimelineItem::TimelineStart => {
                         hit_start = true;
                     }
-                    VirtualTimelineItem::ReadMarker => {}
+                    VirtualTimelineItem::ReadMarker => {
+                        messages.push(make_virtual_item(
+                            unique_key,
+                            6,
+                            "以下为未读消息".to_owned(),
+                        ));
+                    }
                 }
             }
             TimelineItemKind::Event(event) => {
@@ -102,10 +125,13 @@ where
                     unique_key,
                     event,
                     own_user_id,
+                    pinned_event_ids,
                     options,
                     &mut prev_sender,
                     &lookup_image,
                     &mut pending_media,
+                    &mut pending_reply_details,
+                    &mut downloadable_attachments,
                 ) else {
                     continue;
                 };
@@ -117,6 +143,8 @@ where
     MappedTimeline {
         messages,
         pending_media,
+        pending_reply_details,
+        downloadable_attachments,
         hit_start,
     }
 }
@@ -125,7 +153,11 @@ where
 pub fn format_latest_event_preview(latest: &LatestEventValue, is_direct: bool) -> Option<String> {
     match latest {
         LatestEventValue::None => None,
-        LatestEventValue::RemoteInvite { inviter, inviter_profile, .. } => {
+        LatestEventValue::RemoteInvite {
+            inviter,
+            inviter_profile,
+            ..
+        } => {
             let name = match inviter {
                 Some(uid) => extract_profile(uid.as_str(), inviter_profile).0,
                 None => "有人".to_owned(),
@@ -156,7 +188,7 @@ pub fn format_latest_event_preview(latest: &LatestEventValue, is_direct: bool) -
     }
 }
 
-fn summarize_content(content: &TimelineItemContent) -> Option<String> {
+pub fn summarize_content(content: &TimelineItemContent) -> Option<String> {
     match content {
         TimelineItemContent::MsgLike(msg) => match &msg.kind {
             MsgLikeKind::Message(m) => {
@@ -168,6 +200,7 @@ fn summarize_content(content: &TimelineItemContent) -> Option<String> {
                     MessageType::File(f) => format!("[文件] {}", collapse_single_line(&f.body)),
                     MessageType::Audio(_) => "[语音/音频]".to_owned(),
                     MessageType::Video(_) => "[视频]".to_owned(),
+                    MessageType::Location(l) => format!("[位置] {}", collapse_single_line(&l.body)),
                     _ => collapse_single_line(m.body()),
                 };
                 if raw.is_empty() { None } else { Some(raw) }
@@ -175,7 +208,7 @@ fn summarize_content(content: &TimelineItemContent) -> Option<String> {
             MsgLikeKind::Sticker(_) => Some("[贴纸]".to_owned()),
             MsgLikeKind::Redacted => Some("已撤回一条消息".to_owned()),
             MsgLikeKind::UnableToDecrypt(_) => Some("[加密消息]".to_owned()),
-            MsgLikeKind::Poll(_) => Some("[投票]".to_owned()),
+            MsgLikeKind::Poll(p) => Some(format!("[投票] {}", collapse_single_line(&p.results().question))),
             MsgLikeKind::LiveLocation(_) => Some("[位置共享]".to_owned()),
             MsgLikeKind::Other(_) => None,
         },
@@ -196,6 +229,7 @@ fn make_virtual_item(unique_key: String, kind: i32, body: String) -> MessageSnap
     MessageSnapshot {
         unique_key,
         event_id: String::new(),
+        txn_id: String::new(),
         sender_id: String::new(),
         sender_name: String::new(),
         avatar_letter: String::new(),
@@ -208,22 +242,40 @@ fn make_virtual_item(unique_key: String, kind: i32, body: String) -> MessageSnap
         is_editable: false,
         kind,
         media: None,
+        attachment_filename: String::new(),
+        attachment_size: String::new(),
         reply_sender: String::new(),
         reply_preview: String::new(),
+        reply_event_id: String::new(),
         reactions: Vec::new(),
         send_state: 0,
+        upload_progress: -1,
         is_edited: false,
+        is_pinned: false,
+        read_receipt_count: 0,
+        read_receipt_summary: String::new(),
+        thread_reply_count: 0,
+        poll_question: String::new(),
+        poll_ended: false,
+        poll_total_votes: 0,
+        poll_options: Vec::new(),
+        utd_session_id: String::new(),
+        location_uri: String::new(),
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn map_event_item<F>(
     unique_key: String,
     event: &EventTimelineItem,
     own_user_id: Option<&str>,
+    pinned_event_ids: &HashSet<String>,
     options: TimelineRenderOptions,
     prev_sender: &mut Option<(String, i64)>,
     lookup_image: &F,
     pending_media: &mut Vec<PendingMedia>,
+    pending_reply_details: &mut Vec<OwnedEventId>,
+    downloadable_attachments: &mut HashMap<String, DownloadableAttachment>,
 ) -> Option<MessageSnapshot>
 where
     F: Fn(&str) -> Option<DecodedImage>,
@@ -236,14 +288,33 @@ where
     let timestamp = format_time_with_clock(millis, options.use_24h_time);
     let is_own = event.is_own();
     let event_id = event.event_id().map(ToString::to_string).unwrap_or_default();
+    let txn_id = event
+        .transaction_id()
+        .map(ToString::to_string)
+        .unwrap_or_default();
+    let is_pinned = !event_id.is_empty() && pinned_event_ids.contains(&event_id);
 
-    let send_state = match event.send_state() {
-        Some(EventSendState::NotSentYet { .. }) => 1,
-        Some(EventSendState::SendingFailed { .. }) => 2,
-        _ => 0,
+    let (send_state, upload_progress) = match event.send_state() {
+        Some(EventSendState::NotSentYet { progress }) => {
+            let pct = progress
+                .as_ref()
+                .and_then(|p| {
+                    let ratio = p
+                        .progress
+                        .current
+                        .saturating_mul(100)
+                        .checked_div(p.progress.total)?;
+                    i32::try_from(ratio.min(100)).ok()
+                })
+                .unwrap_or(-1);
+            (1, pct)
+        }
+        Some(EventSendState::SendingFailed { .. }) => (2, -1),
+        _ => (0, -1),
     };
 
     let reactions = extract_reactions(event, own_user_id);
+    let (read_receipt_count, read_receipt_summary) = extract_read_receipts(event, own_user_id);
 
     let avatar = if let Some(mxc) = sender_avatar_mxc {
         let key = format!("avatar:{mxc}");
@@ -262,22 +333,77 @@ where
 
     match event.content() {
         TimelineItemContent::MsgLike(msg_like) => {
-            let (reply_sender, reply_preview) = extract_reply(msg_like.in_reply_to.as_ref());
+            let (reply_sender, reply_preview, reply_event_id, needs_fetch) =
+                extract_reply(msg_like.in_reply_to.as_ref());
+            if needs_fetch && let Some(ev_id) = event.event_id() {
+                pending_reply_details.push(ev_id.to_owned());
+            }
+
+            let thread_reply_count = msg_like
+                .thread_summary
+                .as_ref()
+                .and_then(|s| i32::try_from(s.num_replies).ok())
+                .unwrap_or(0);
+
             let is_grouped = options.group_consecutive_messages
                 && is_consecutive_same_sender(prev_sender, &sender_id, millis);
             *prev_sender = Some((sender_id.clone(), millis));
 
+            let mut base = MessageSnapshot {
+                unique_key: unique_key.clone(),
+                event_id: event_id.clone(),
+                txn_id,
+                sender_id,
+                sender_name: sender_name.clone(),
+                avatar_letter,
+                sender_rgb,
+                avatar,
+                body: String::new(),
+                timestamp,
+                is_own,
+                is_grouped,
+                is_editable: false,
+                kind: 0,
+                media: None,
+                attachment_filename: String::new(),
+                attachment_size: String::new(),
+                reply_sender,
+                reply_preview,
+                reply_event_id,
+                reactions,
+                send_state,
+                upload_progress,
+                is_edited: false,
+                is_pinned,
+                read_receipt_count,
+                read_receipt_summary,
+                thread_reply_count,
+                poll_question: String::new(),
+                poll_ended: false,
+                poll_total_votes: 0,
+                poll_options: Vec::new(),
+                utd_session_id: String::new(),
+                location_uri: String::new(),
+            };
+
             match &msg_like.kind {
                 MsgLikeKind::Message(message) => {
-                    let is_edited = message.is_edited();
+                    base.is_edited = message.is_edited();
                     let is_text_msg = matches!(message.msgtype(), MessageType::Text(_));
-                    let is_editable = is_own && is_text_msg && event.is_editable();
+                    base.is_editable = is_own && is_text_msg && event.is_editable();
 
-                    let (kind, body, media) = match message.msgtype() {
-                        MessageType::Text(text) => (0, text.body.clone(), None),
-                        MessageType::Notice(notice) => (0, notice.body.clone(), None),
+                    match message.msgtype() {
+                        MessageType::Text(text) => {
+                            base.kind = 0;
+                            base.body = text.body.clone();
+                        }
+                        MessageType::Notice(notice) => {
+                            base.kind = 0;
+                            base.body = notice.body.clone();
+                        }
                         MessageType::Emote(emote) => {
-                            (0, format!("* {} {}", sender_name, emote.body), None)
+                            base.kind = 0;
+                            base.body = format!("* {} {}", sender_name, emote.body);
                         }
                         MessageType::Image(img) => {
                             let cache_key = format!("media:{unique_key}");
@@ -286,171 +412,190 @@ where
                             } else {
                                 img.body.clone()
                             };
+                            if !event_id.is_empty() {
+                                downloadable_attachments.insert(
+                                    event_id.clone(),
+                                    DownloadableAttachment {
+                                        source: img.source.clone(),
+                                        filename: img.filename().to_owned(),
+                                    },
+                                );
+                            }
                             if let Some(cached) = lookup_image(&cache_key) {
-                                (1, caption, Some(cached))
+                                base.kind = 1;
+                                base.body = caption;
+                                base.media = Some(cached);
                             } else if options.auto_load_images {
                                 pending_media.push(PendingMedia::MessageImage {
-                                    unique_key: unique_key.clone(),
+                                    unique_key,
                                     cache_key,
                                     source: img.source.clone(),
                                 });
-                                (1, caption, None)
+                                base.kind = 1;
+                                base.body = caption;
                             } else {
-                                (0, format!("[图片] {caption}"), None)
+                                base.kind = 0;
+                                base.body = format!("[图片] {caption}");
                             }
                         }
-                        MessageType::File(file) => (0, format!("文件：{}", file.body), None),
-                        MessageType::Audio(audio) => (0, format!("语音/音频：{}", audio.body), None),
-                        MessageType::Video(video) => (0, format!("视频：{}", video.body), None),
-                        _ => (0, message.body().to_owned(), None),
-                    };
-
-                    Some(MessageSnapshot {
-                        unique_key,
-                        event_id,
-                        sender_id,
-                        sender_name,
-                        avatar_letter,
-                        sender_rgb,
-                        avatar,
-                        body,
-                        timestamp,
-                        is_own,
-                        is_grouped,
-                        is_editable,
-                        kind,
-                        media,
-                        reply_sender,
-                        reply_preview,
-                        reactions,
-                        send_state,
-                        is_edited,
-                    })
+                        MessageType::File(file) => {
+                            let filename = file.filename().to_owned();
+                            let size_text = file
+                                .info
+                                .as_ref()
+                                .and_then(|i| i.size)
+                                .map(|s| format_byte_size(u64::from(s)))
+                                .unwrap_or_else(|| "文件".to_owned());
+                            if !event_id.is_empty() {
+                                downloadable_attachments.insert(
+                                    event_id.clone(),
+                                    DownloadableAttachment {
+                                        source: file.source.clone(),
+                                        filename: filename.clone(),
+                                    },
+                                );
+                            }
+                            base.kind = 8;
+                            base.body = format!("文件：{filename}");
+                            base.attachment_filename = filename;
+                            base.attachment_size = size_text;
+                        }
+                        MessageType::Audio(audio) => {
+                            let filename = audio.filename().to_owned();
+                            let size_text = audio
+                                .info
+                                .as_ref()
+                                .and_then(|i| i.size)
+                                .map(|s| format_byte_size(u64::from(s)))
+                                .unwrap_or_else(|| "语音/音频".to_owned());
+                            if !event_id.is_empty() {
+                                downloadable_attachments.insert(
+                                    event_id.clone(),
+                                    DownloadableAttachment {
+                                        source: audio.source.clone(),
+                                        filename: filename.clone(),
+                                    },
+                                );
+                            }
+                            base.kind = 8;
+                            base.body = format!("语音/音频：{filename}");
+                            base.attachment_filename = filename;
+                            base.attachment_size = size_text;
+                        }
+                        MessageType::Video(video) => {
+                            let filename = video.filename().to_owned();
+                            let size_text = video
+                                .info
+                                .as_ref()
+                                .and_then(|i| i.size)
+                                .map(|s| format_byte_size(u64::from(s)))
+                                .unwrap_or_else(|| "视频".to_owned());
+                            if !event_id.is_empty() {
+                                downloadable_attachments.insert(
+                                    event_id.clone(),
+                                    DownloadableAttachment {
+                                        source: video.source.clone(),
+                                        filename: filename.clone(),
+                                    },
+                                );
+                            }
+                            base.kind = 8;
+                            base.body = format!("视频：{filename}");
+                            base.attachment_filename = filename;
+                            base.attachment_size = size_text;
+                        }
+                        MessageType::Location(loc) => {
+                            base.kind = 9;
+                            base.body = loc.body.clone();
+                            base.location_uri = loc.geo_uri.clone();
+                        }
+                        _ => {
+                            base.kind = 0;
+                            base.body = message.body().to_owned();
+                        }
+                    }
+                    Some(base)
                 }
                 MsgLikeKind::Sticker(sticker) => {
                     let cache_key = format!("media:{unique_key}");
-                    let (kind, body, media) = if let Some(cached) = lookup_image(&cache_key) {
-                        (1, sticker.content().body.clone(), Some(cached))
+                    if let Some(cached) = lookup_image(&cache_key) {
+                        base.kind = 1;
+                        base.body = sticker.content().body.clone();
+                        base.media = Some(cached);
                     } else if options.auto_load_images {
                         pending_media.push(PendingMedia::MessageImage {
-                            unique_key: unique_key.clone(),
+                            unique_key,
                             cache_key,
                             source: sticker.content().source.clone().into(),
                         });
-                        (1, sticker.content().body.clone(), None)
+                        base.kind = 1;
+                        base.body = sticker.content().body.clone();
                     } else {
-                        (
-                            0,
-                            format!("[贴纸] {}", sticker.content().body),
-                            None,
-                        )
-                    };
-                    Some(MessageSnapshot {
-                        unique_key,
-                        event_id,
-                        sender_id,
-                        sender_name,
-                        avatar_letter,
-                        sender_rgb,
-                        avatar,
-                        body,
-                        timestamp,
-                        is_own,
-                        is_grouped,
-                        is_editable: false,
-                        kind,
-                        media,
-                        reply_sender,
-                        reply_preview,
-                        reactions,
-                        send_state,
-                        is_edited: false,
-                    })
+                        base.kind = 0;
+                        base.body = format!("[贴纸] {}", sticker.content().body);
+                    }
+                    Some(base)
                 }
-                MsgLikeKind::Redacted => Some(MessageSnapshot {
-                    unique_key,
-                    event_id,
-                    sender_id,
-                    sender_name,
-                    avatar_letter,
-                    sender_rgb,
-                    avatar,
-                    body: String::new(),
-                    timestamp,
-                    is_own,
-                    is_grouped,
-                    is_editable: false,
-                    kind: 4,
-                    media: None,
-                    reply_sender: String::new(),
-                    reply_preview: String::new(),
-                    reactions: Vec::new(),
-                    send_state,
-                    is_edited: false,
-                }),
-                MsgLikeKind::UnableToDecrypt(_) => Some(MessageSnapshot {
-                    unique_key,
-                    event_id,
-                    sender_id,
-                    sender_name,
-                    avatar_letter,
-                    sender_rgb,
-                    avatar,
-                    body: String::new(),
-                    timestamp,
-                    is_own,
-                    is_grouped,
-                    is_editable: false,
-                    kind: 3,
-                    media: None,
-                    reply_sender: String::new(),
-                    reply_preview: String::new(),
-                    reactions,
-                    send_state,
-                    is_edited: false,
-                }),
-                MsgLikeKind::Poll(_) => Some(MessageSnapshot {
-                    unique_key,
-                    event_id,
-                    sender_id,
-                    sender_name,
-                    avatar_letter,
-                    sender_rgb,
-                    avatar,
-                    body: "[投票消息]".to_owned(),
-                    timestamp,
-                    is_own,
-                    is_grouped,
-                    is_editable: false,
-                    kind: 0,
-                    media: None,
-                    reply_sender,
-                    reply_preview,
-                    reactions,
-                    send_state,
-                    is_edited: false,
-                }),
-                MsgLikeKind::LiveLocation(_) => Some(MessageSnapshot {
-                    unique_key,
-                    event_id,
-                    sender_id,
-                    sender_name,
-                    avatar_letter,
-                    sender_rgb,
-                    avatar,
-                    body: "[实时位置共享]".to_owned(),
-                    timestamp,
-                    is_own,
-                    is_grouped,
-                    is_editable: false,
-                    kind: 0,
-                    media: None,
-                    reply_sender,
-                    reply_preview,
-                    reactions,
-                    send_state,
-                    is_edited: false,
-                }),
+                MsgLikeKind::Redacted => {
+                    base.kind = 4;
+                    base.reactions.clear();
+                    base.reply_sender.clear();
+                    base.reply_preview.clear();
+                    Some(base)
+                }
+                MsgLikeKind::UnableToDecrypt(utd) => {
+                    base.kind = 3;
+                    base.reply_sender.clear();
+                    base.reply_preview.clear();
+                    if let EncryptedMessage::MegolmV1AesSha2 { session_id, .. } = utd {
+                        base.utd_session_id = session_id.clone();
+                    }
+                    Some(base)
+                }
+                MsgLikeKind::Poll(poll_state) => {
+                    let res = poll_state.results();
+                    let total_votes: usize = res.votes.values().map(Vec::len).sum();
+                    let mut options_out = Vec::with_capacity(res.answers.len());
+                    for ans in &res.answers {
+                        let voters = res.votes.get(&ans.id);
+                        let vote_count = voters.map_or(0, Vec::len);
+                        let percent = vote_count
+                            .saturating_mul(100)
+                            .checked_div(total_votes)
+                            .unwrap_or(0);
+                        let is_selected = own_user_id.is_some_and(|me| {
+                            voters.is_some_and(|vs| vs.iter().any(|u| u.as_str() == me))
+                        });
+                        options_out.push(PollOptionSnapshot {
+                            id: ans.id.clone(),
+                            text: ans.text.clone(),
+                            votes: i32::try_from(vote_count).unwrap_or(999),
+                            percent: i32::try_from(percent).unwrap_or(0),
+                            is_selected,
+                        });
+                    }
+                    base.kind = 7;
+                    base.body = res.question.clone();
+                    base.poll_question = res.question;
+                    base.poll_ended = res.end_time.is_some();
+                    base.poll_total_votes = i32::try_from(total_votes).unwrap_or(999);
+                    base.poll_options = options_out;
+                    Some(base)
+                }
+                MsgLikeKind::LiveLocation(live) => {
+                    base.kind = 9;
+                    let desc = live
+                        .description()
+                        .unwrap_or("实时位置共享")
+                        .to_owned();
+                    let uri = live
+                        .latest_location()
+                        .map(|l| l.geo_uri().to_owned())
+                        .unwrap_or_default();
+                    base.body = desc;
+                    base.location_uri = uri;
+                    Some(base)
+                }
                 MsgLikeKind::Other(_) => None,
             }
         }
@@ -486,7 +631,9 @@ where
             *prev_sender = None;
             let label = match other.content() {
                 AnyOtherStateEventContentChange::RoomName(change) => match change {
-                    StateEventContentChange::Original { content, .. } if !content.name.is_empty() => {
+                    StateEventContentChange::Original { content, .. }
+                        if !content.name.is_empty() =>
+                    {
                         format!("{sender_name} 将房间名称修改为「{}」", content.name)
                     }
                     _ => format!("{sender_name} 修改了房间名称"),
@@ -496,6 +643,9 @@ where
                 }
                 AnyOtherStateEventContentChange::RoomEncryption(_) => {
                     format!("{sender_name} 在此房间启用了端到端加密")
+                }
+                AnyOtherStateEventContentChange::RoomPinnedEvents(_) => {
+                    format!("{sender_name} 更新了房间置顶消息")
                 }
                 _ => return None,
             };
@@ -560,13 +710,34 @@ fn extract_profile(
     }
 }
 
-fn extract_reply(reply: Option<&InReplyToDetails>) -> (String, String) {
+fn extract_reply(reply: Option<&InReplyToDetails>) -> (String, String, String, bool) {
     let Some(reply) = reply else {
-        return (String::new(), String::new());
+        return (String::new(), String::new(), String::new(), false);
     };
+    let ev_id = reply.event_id.to_string();
     match &reply.event {
-        TimelineDetails::Ready(embedded) => extract_embedded_preview(embedded),
-        _ => ("引用消息".to_owned(), "正在加载原消息...".to_owned()),
+        TimelineDetails::Ready(embedded) => {
+            let (sender, preview) = extract_embedded_preview(embedded);
+            (sender, preview, ev_id, false)
+        }
+        TimelineDetails::Unavailable => (
+            "引用消息".to_owned(),
+            "正在加载原消息...".to_owned(),
+            ev_id,
+            true,
+        ),
+        TimelineDetails::Pending => (
+            "引用消息".to_owned(),
+            "正在加载原消息...".to_owned(),
+            ev_id,
+            false,
+        ),
+        TimelineDetails::Error(_) => (
+            "引用消息".to_owned(),
+            "无法加载原消息".to_owned(),
+            ev_id,
+            false,
+        ),
     }
 }
 
@@ -586,6 +757,7 @@ fn extract_embedded_preview(embedded: &EmbeddedEvent) -> (String, String) {
             MsgLikeKind::Redacted => "已撤回的消息".to_owned(),
             MsgLikeKind::UnableToDecrypt(_) => "加密消息".to_owned(),
             MsgLikeKind::Sticker(s) => s.content().body.clone(),
+            MsgLikeKind::Poll(p) => format!("[投票] {}", p.results().question),
             _ => "[消息]".to_owned(),
         },
         _ => "[动态]".to_owned(),
@@ -612,4 +784,26 @@ fn extract_reactions(
         }
     }
     out
+}
+
+fn extract_read_receipts(
+    event: &EventTimelineItem,
+    own_user_id: Option<&str>,
+) -> (i32, String) {
+    let readers: Vec<&str> = event
+        .read_receipts()
+        .keys()
+        .filter(|uid| own_user_id != Some(uid.as_str()))
+        .map(|uid| uid.localpart())
+        .collect();
+    if readers.is_empty() {
+        return (0, String::new());
+    }
+    let count = i32::try_from(readers.len()).unwrap_or(99);
+    let summary = if readers.len() <= 2 {
+        format!("{} 已读", readers.join("、"))
+    } else {
+        format!("{} 等 {} 人已读", readers[..2].join("、"), readers.len())
+    };
+    (count, summary)
 }

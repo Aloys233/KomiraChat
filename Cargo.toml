@@ -1,6 +1,6 @@
 [package]
 name = "komirachat"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.96"
 description = "基于 matrix-rust-sdk 与 Slint 的现代 Matrix 桌面客户端"
@@ -19,9 +19,19 @@ futures-util = "0.3.34"
 getrandom = "0.4.4"
 hex = "0.4.3"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
-matrix-sdk = { version = "0.20.0", features = ["bundled-sqlite", "markdown"] }
-matrix-sdk-ui = "0.20.0"
+matrix-sdk = { version = "0.20.0", features = [
+    "bundled-sqlite",
+    "markdown",
+    "sso-login",
+    "qrcode",
+    "socks",
+    "experimental-search",
+    "experimental-element-recent-emojis",
+] }
+matrix-sdk-base = "0.20.0"
+matrix-sdk-ui = { version = "0.20.0", features = ["experimental-search"] }
 mime = "0.3.18"
+qrcode = "0.14.1"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 slint = { version = "1.19.1", default-features = false, features = [
@@ -59,3 +69,8 @@ unwrap_used = "warn"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# 仅放开本 crate 的并行代码生成：Slint 生成的 UI 代码体量很大，
+# codegen-units=1 会让最后一步 LLVM 只能单核串行。依赖保持上面的 release 配置，不影响缓存。
+[profile.release.package.komirachat]
+codegen-units = 16

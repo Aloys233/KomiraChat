@@ -71,6 +71,26 @@ export component RoomRow inherits Rectangle {
                     height: 20px;
                     spacing: 6px;
 
+                    if root.room.is-favourite: VerticalLayout {
+                        horizontal-stretch: 0;
+                        alignment: center;
+                        AppIcon {
+                            name: "star";
+                            size: 11px;
+                            icon-color: Theme.warning;
+                        }
+                    }
+
+                    if root.room.has-active-call: VerticalLayout {
+                        horizontal-stretch: 0;
+                        alignment: center;
+                        AppIcon {
+                            name: "phone";
+                            size: 11px;
+                            icon-color: Theme.success;
+                        }
+                    }
+
                     if root.room.is-encrypted: VerticalLayout {
                         horizontal-stretch: 0;
                         alignment: center;
@@ -78,6 +98,16 @@ export component RoomRow inherits Rectangle {
                             name: "lock";
                             size: 12px;
                             icon-color: root.selected ? Theme.accent : Theme.text-muted;
+                        }
+                    }
+
+                    if root.room.notification-mode == 2: VerticalLayout {
+                        horizontal-stretch: 0;
+                        alignment: center;
+                        AppIcon {
+                            name: "bell-off";
+                            size: 11px;
+                            icon-color: Theme.text-muted;
                         }
                     }
 
@@ -145,16 +175,16 @@ export component RoomRow inherits Rectangle {
                         }
                     }
 
-                    if !root.room.is-invited && root.room.unread-count > 0: VerticalLayout {
+                    if !root.room.is-invited && (root.room.unread-count > 0 || root.room.is-marked-unread): VerticalLayout {
                         horizontal-stretch: 0;
                         alignment: center;
                         Rectangle {
-                            min-width: 19px;
-                            height: 19px;
-                            border-radius: 9.5px;
-                            background: Theme.accent;
+                            min-width: root.room.unread-count > 0 ? 19px : 10px;
+                            height: root.room.unread-count > 0 ? 19px : 10px;
+                            border-radius: root.room.unread-count > 0 ? 9.5px : 5px;
+                            background: root.room.notification-mode == 2 ? Theme.text-muted : Theme.accent;
 
-                            HorizontalLayout {
+                            if root.room.unread-count > 0: HorizontalLayout {
                                 padding-left: 6px;
                                 padding-right: 6px;
                                 Text {

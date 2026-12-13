@@ -9,6 +9,14 @@ export struct ReactionItemData {
     is-own: bool,
 }
 
+export struct PollOptionItemData {
+    id: string,
+    text: string,
+    votes: int,
+    percent: int,
+    is-selected: bool,
+}
+
 export struct MemberItemData {
     user-id: string,
     display-name: string,
@@ -17,8 +25,10 @@ export struct MemberItemData {
     has-avatar: bool,
     avatar-image: image,
     role-label: string,
+    power-level: int,
     is-self: bool,
     is-verified: bool,
+    is-ignored: bool,
 }
 
 export struct SasEmojiItemData {
@@ -50,13 +60,114 @@ export struct RoomItemData {
     is-encrypted: bool,
     is-invited: bool,
     is-direct: bool,
+    is-favourite: bool,
+    is-low-priority: bool,
+    is-marked-unread: bool,
+    // 0 = 全部通知, 1 = 仅提及/关键词, 2 = 静音
+    notification-mode: int,
     topic: string,
     member-count: int,
+    has-active-call: bool,
+}
+
+// 左侧空间栏中的单个 Matrix 空间（Space）
+export struct SpaceItemData {
+    space-id: string,
+    name: string,
+    avatar-letter: string,
+    avatar-color: color,
+    has-avatar: bool,
+    avatar-image: image,
+    unread-count: int,
+}
+
+// 空间子房间（含未加入，可浏览并一键加入）
+export struct SpaceChildRoomItemData {
+    room-id: string,
+    name: string,
+    topic: string,
+    canonical-alias: string,
+    member-count: int,
+    is-joined: bool,
+    is-space: bool,
+    join-rule: string,
+}
+
+// 全局本地全文搜索结果项
+export struct SearchResultItemData {
+    room-id: string,
+    room-name: string,
+    event-id: string,
+    sender-name: string,
+    body: string,
+    timestamp: string,
+}
+
+// 公开房间目录发现项
+export struct DirectoryRoomItemData {
+    room-id: string,
+    name: string,
+    alias: string,
+    topic: string,
+    member-count: int,
+    join-rule: string,
+}
+
+// 用户目录搜索候选项
+export struct UserSearchItemData {
+    user-id: string,
+    display-name: string,
+}
+
+// 置顶消息列表项
+export struct PinnedMessageItemData {
+    event-id: string,
+    sender-name: string,
+    body: string,
+    timestamp: string,
+}
+
+// 话题串列表项
+export struct ThreadSummaryItemData {
+    root-event-id: string,
+    sender-name: string,
+    root-body: string,
+    reply-count: int,
+    latest-preview: string,
+    latest-timestamp: string,
+    is-subscribed: bool,
+}
+
+// 敲门入群申请项
+export struct KnockRequestItemData {
+    event-id: string,
+    user-id: string,
+    display-name: string,
+    reason: string,
+}
+
+// 消息编辑历史版本项
+export struct EditRevisionItemData {
+    version-label: string,
+    timestamp: string,
+    body: string,
+}
+
+// 自定义表情/贴纸包单项
+export struct StickerItemData {
+    pack-name: string,
+    shortcode: string,
+    mxc-uri: string,
+    body: string,
+    is-sticker: bool,
+    has-image: bool,
+    preview-image: image,
 }
 
 export struct MessageItemData {
     unique-key: string,
     event-id: string,
+    txn-id: string,
     sender-id: string,
     sender-name: string,
     avatar-letter: string,
@@ -68,16 +179,32 @@ export struct MessageItemData {
     is-own: bool,
     is-grouped: bool,
     is-editable: bool,
-    // 0 = 文本, 1 = 图片, 2 = 日期分割线, 3 = 加密无法解密, 4 = 已撤回, 5 = 状态事件
+    // 0 = 文本, 1 = 图片/贴纸, 2 = 日期分割线, 3 = 加密无法解密, 4 = 已撤回,
+    // 5 = 状态事件, 6 = 未读分割线, 7 = 投票, 8 = 可下载附件(文件/音频/视频), 9 = 位置
     kind: int,
     has-image: bool,
     media-image: image,
     display-width: int,
     display-height: int,
+    attachment-filename: string,
+    attachment-size: string,
     reply-sender: string,
     reply-preview: string,
+    reply-event-id: string,
     reactions: [ReactionItemData],
     // 0 = 正常, 1 = 发送中, 2 = 发送失败
     send-state: int,
+    // 0..=100，仅发送中附件有效；-1 表示无进度
+    upload-progress: int,
     is-edited: bool,
+    is-pinned: bool,
+    read-receipt-count: int,
+    read-receipt-summary: string,
+    thread-reply-count: int,
+    poll-question: string,
+    poll-ended: bool,
+    poll-total-votes: int,
+    poll-options: [PollOptionItemData],
+    utd-session-id: string,
+    location-uri: string,
 }

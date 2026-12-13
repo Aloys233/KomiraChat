@@ -1,0 +1,1125 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../styles/theme.slint";
+import {
+    EditRevisionItemData,
+    MessageItemData,
+    PinnedMessageItemData,
+    SearchResultItemData,
+    SpaceChildRoomItemData,
+    StickerItemData,
+    ThreadSummaryItemData,
+} from "../types.slint";
+import { AppIcon } from "../components/icons.slint";
+import { AppButton, AppIconButton, AppInput, AppSwitch } from "../components/controls.slint";
+
+component FeatureModal inherits Rectangle {
+    in property <string> title;
+    in property <length> modal-width: 520px;
+    callback close();
+
+    background: Theme.bg-overlay;
+
+    TouchArea {
+        clicked => { root.close(); }
+    }
+
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+        alignment: center;
+        padding: 24px;
+
+        HorizontalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: min(root.modal-width, root.width - 48px);
+                height: min(frame.preferred-height, root.height - 64px);
+                border-radius: Theme.radius-lg;
+                background: Theme.bg-surface;
+                border-width: 1px;
+                border-color: Theme.border;
+                drop-shadow-blur: 14px;
+                drop-shadow-offset-y: 5px;
+                drop-shadow-color: Theme.shadow-subtle;
+                clip: true;
+
+                TouchArea {}
+
+                frame := VerticalLayout {
+                    spacing: 0px;
+
+                    Rectangle {
+                        height: 52px;
+                        background: transparent;
+
+                        HorizontalLayout {
+                            padding-left: 20px;
+                            padding-right: 12px;
+                            spacing: 8px;
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: root.title;
+                                color: Theme.text-primary;
+                                font-size: 15.5px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 0;
+                                alignment: center;
+                                AppIconButton {
+                                    icon: "close";
+                                    size: 30px;
+                                    icon-size: 15px;
+                                    clicked => { root.close(); }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.border;
+                    }
+
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 14px;
+                        @children
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ==================== 全局本地加密全文搜索 ====================
+export component GlobalSearchDialog inherits FeatureModal {
+    in-out property <string> query: "";
+    in property <bool> loading: false;
+    in property <bool> end-reached: true;
+    in property <string> error-message: "";
+    in property <[SearchResultItemData]> results: [];
+
+    callback search(string);
+    callback load-more();
+    callback jump-to(string, string);
+
+    title: "全局加密消息搜索";
+    modal-width: 580px;
+
+    HorizontalLayout {
+        spacing: 8px;
+        AppInput {
+            horizontal-stretch: 1;
+            text <=> root.query;
+            leading-icon: "search";
+            placeholder: "在所有本地已同步的加密/明文聊天中搜索关键字...";
+            clearable: true;
+            accepted => { root.search(root.query); }
+        }
+        AppButton {
+            label: root.loading ? "搜索中..." : "搜索";
+            variant: "primary";
+            btn-height: 38px;
+            disabled: root.loading || root.query == "";
+            clicked => { root.search(root.query); }
+        }
+    }
+
+    if root.error-message != "": Text {
+        text: root.error-message;
+        color: Theme.danger;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+
+    ScrollView {
+        height: 320px;
+        content-width: self.visible-width;
+
+        VerticalLayout {
+            spacing: 8px;
+            alignment: start;
+
+            if root.results.length == 0 && !root.loading: Text {
+                text: "输入关键词按回车开始本地搜索（支持端到端加密房间）。";
+                color: Theme.text-muted;
+                font-size: 12.5px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+
+            for item in root.results: Rectangle {
+                border-radius: Theme.radius-md;
+                background: res-ta.has-hover ? Theme.bg-hover : Theme.bg-surface-elevated;
+                border-width: 1px;
+                border-color: Theme.border;
+                height: res-box.preferred-height;
+
+                res-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.jump-to(item.room-id, item.event-id);
+                        root.close();
+                    }
+                }
+
+                res-box := VerticalLayout {
+                    padding: 10px;
+                    spacing: 4px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: item.room-name + " · " + item.sender-name;
+                            color: Theme.accent;
+                            font-size: 11.5px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                        Text {
+                            horizontal-stretch: 0;
+                            text: item.timestamp;
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                        }
+                    }
+
+                    Text {
+                        text: item.body;
+                        color: Theme.text-primary;
+                        font-size: 12.5px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            if !root.end-reached && root.results.length > 0: HorizontalLayout {
+                alignment: center;
+                padding-top: 6px;
+                AppButton {
+                    label: root.loading ? "加载中..." : "加载更多结果";
+                    variant: "secondary";
+                    btn-height: 30px;
+                    disabled: root.loading;
+                    clicked => { root.load-more(); }
+                }
+            }
+        }
+    }
+}
+
+// ==================== 置顶消息列表 ====================
+export component PinnedMessagesDialog inherits FeatureModal {
+    in property <bool> loading: false;
+    in property <[PinnedMessageItemData]> items: [];
+    in property <string> room-id: "";
+
+    callback jump-to(string, string);
+    callback unpin(string);
+
+    title: "置顶消息";
+    modal-width: 520px;
+
+    ScrollView {
+        height: 300px;
+        content-width: self.visible-width;
+
+        VerticalLayout {
+            spacing: 8px;
+            alignment: start;
+
+            if root.loading: Text {
+                text: "正在加载置顶消息...";
+                color: Theme.text-muted;
+                font-size: 12.5px;
+                horizontal-alignment: center;
+            }
+
+            if !root.loading && root.items.length == 0: Text {
+                text: "当前房间暂无置顶消息。在聊天消息悬停工具条中可点击置顶。";
+                color: Theme.text-muted;
+                font-size: 12.5px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+
+            for item in root.items: Rectangle {
+                border-radius: Theme.radius-md;
+                background: Theme.bg-surface-elevated;
+                border-width: 1px;
+                border-color: Theme.border;
+                height: pin-box.preferred-height;
+
+                pin-box := VerticalLayout {
+                    padding: 12px;
+                    spacing: 6px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: item.sender-name + " · " + item.timestamp;
+                            color: Theme.text-secondary;
+                            font-size: 11.5px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                        AppButton {
+                            label: "定位";
+                            variant: "ghost";
+                            btn-height: 24px;
+                            clicked => {
+                                root.jump-to(root.room-id, item.event-id);
+                                root.close();
+                            }
+                        }
+                        AppButton {
+                            label: "取消置顶";
+                            variant: "ghost";
+                            btn-height: 24px;
+                            clicked => { root.unpin(item.event-id); }
+                        }
+                    }
+
+                    Text {
+                        text: item.body;
+                        color: Theme.text-primary;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ==================== 话题串（Threads）列表与独立回复 ====================
+export component ThreadsDialog inherits FeatureModal {
+    in property <bool> loading: false;
+    in property <[ThreadSummaryItemData]> threads: [];
+    in-out property <string> active-thread-root-id: "";
+    in property <bool> active-thread-subscribed: false;
+    in property <[MessageItemData]> thread-messages: [];
+    in-out property <string> thread-draft: "";
+
+    callback open-thread(string);
+    callback back-to-list();
+    callback send-reply(string);
+    callback toggle-subscribe(string, bool);
+
+    title: root.active-thread-root-id == "" ? "话题串" : "话题讨论";
+    modal-width: 580px;
+
+    if root.active-thread-root-id == "": ScrollView {
+        height: 340px;
+        content-width: self.visible-width;
+
+        VerticalLayout {
+            spacing: 8px;
+            alignment: start;
+
+            if root.loading: Text {
+                text: "正在加载房间话题串...";
+                color: Theme.text-muted;
+                font-size: 12.5px;
+                horizontal-alignment: center;
+            }
+
+            if !root.loading && root.threads.length == 0: Text {
+                text: "当前房间暂无话题串。可在任意消息的悬停工具条中点击「话题」开启讨论。";
+                color: Theme.text-muted;
+                font-size: 12.5px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+
+            for th in root.threads: Rectangle {
+                border-radius: Theme.radius-md;
+                background: th-ta.has-hover ? Theme.bg-hover : Theme.bg-surface-elevated;
+                border-width: 1px;
+                border-color: Theme.border;
+                height: th-box.preferred-height;
+
+                th-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.open-thread(th.root-event-id); }
+                }
+
+                th-box := VerticalLayout {
+                    padding: 12px;
+                    spacing: 4px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: th.sender-name;
+                            color: Theme.text-primary;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: "\{th.reply-count} 条回复 · " + th.latest-timestamp;
+                            color: Theme.accent;
+                            font-size: 11px;
+                            font-weight: 500;
+                        }
+                    }
+
+                    Text {
+                        text: th.root-body;
+                        color: Theme.text-primary;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+
+                    if th.latest-preview != "": Text {
+                        text: "最新：" + th.latest-preview;
+                        color: Theme.text-secondary;
+                        font-size: 11.5px;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+
+    if root.active-thread-root-id != "": VerticalLayout {
+        spacing: 10px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: space-between;
+            AppButton {
+                label: "返回话题列表";
+                variant: "secondary";
+                btn-height: 28px;
+                clicked => {
+                    root.active-thread-root-id = "";
+                    root.back-to-list();
+                }
+            }
+            AppButton {
+                label: root.active-thread-subscribed ? "已订阅（取消）" : "订阅话题通知";
+                icon: root.active-thread-subscribed ? "bell-off" : "bell";
+                variant: "ghost";
+                btn-height: 28px;
+                clicked => {
+                    root.toggle-subscribe(root.active-thread-root-id, !root.active-thread-subscribed);
+                }
+            }
+        }
+
+        ScrollView {
+            height: 280px;
+            content-width: self.visible-width;
+
+            VerticalLayout {
+                spacing: 8px;
+                alignment: start;
+
+                for msg in root.thread-messages: Rectangle {
+                    border-radius: Theme.radius-md;
+                    background: msg.is-own ? Theme.accent-soft : Theme.bg-surface-elevated;
+                    height: tm-box.preferred-height;
+
+                    tm-box := VerticalLayout {
+                        padding: 10px;
+                        spacing: 3px;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Text {
+                                horizontal-stretch: 1;
+                                text: msg.sender-name != "" ? msg.sender-name : "系统";
+                                color: Theme.text-secondary;
+                                font-size: 11px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: msg.timestamp;
+                                color: Theme.text-muted;
+                                font-size: 10.5px;
+                            }
+                        }
+                        Text {
+                            text: msg.body;
+                            color: Theme.text-primary;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            AppInput {
+                horizontal-stretch: 1;
+                text <=> root.thread-draft;
+                placeholder: "在话题中回复...";
+                accepted => {
+                    if root.thread-draft != "" {
+                        root.send-reply(root.thread-draft);
+                        root.thread-draft = "";
+                    }
+                }
+            }
+            AppButton {
+                label: "发送";
+                variant: "primary";
+                btn-height: 38px;
+                disabled: root.thread-draft == "";
+                clicked => {
+                    root.send-reply(root.thread-draft);
+                    root.thread-draft = "";
+                }
+            }
+        }
+    }
+}
+
+// ==================== 消息编辑历史 ====================
+export component EditHistoryDialog inherits FeatureModal {
+    in property <[EditRevisionItemData]> items: [];
+
+    title: "消息编辑历史";
+    modal-width: 480px;
+
+    ScrollView {
+        height: 280px;
+        content-width: self.visible-width;
+
+        VerticalLayout {
+            spacing: 8px;
+            alignment: start;
+
+            if root.items.length == 0: Text {
+                text: "暂无可用的历史编辑记录。";
+                color: Theme.text-muted;
+                font-size: 12.5px;
+                horizontal-alignment: center;
+            }
+
+            for rev in root.items: Rectangle {
+                border-radius: Theme.radius-md;
+                background: Theme.bg-surface-elevated;
+                border-width: 1px;
+                border-color: Theme.border;
+                height: rev-box.preferred-height;
+
+                rev-box := VerticalLayout {
+                    padding: 10px;
+                    spacing: 4px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: rev.version-label;
+                            color: Theme.accent;
+                            font-size: 11.5px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: rev.timestamp;
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                        }
+                    }
+                    Text {
+                        text: rev.body;
+                        color: Theme.text-primary;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ==================== 发起投票 ====================
+export component CreatePollDialog inherits FeatureModal {
+    in-out property <string> question: "";
+    in-out property <string> opt1: "";
+    in-out property <string> opt2: "";
+    in-out property <string> opt3: "";
+    in-out property <string> opt4: "";
+    in-out property <bool> disclosed: true;
+
+    callback submit(string, string, string, string, string, bool);
+
+    title: "发起投票";
+    modal-width: 460px;
+
+    VerticalLayout {
+        spacing: 6px;
+        Text { text: "投票主题"; color: Theme.text-primary; font-size: 12.5px; font-weight: 500; }
+        AppInput { text <=> root.question; placeholder: "例如：今晚吃什么？"; }
+    }
+
+    VerticalLayout {
+        spacing: 8px;
+        Text { text: "投票选项（至少填 2 项）"; color: Theme.text-primary; font-size: 12.5px; font-weight: 500; }
+        AppInput { text <=> root.opt1; placeholder: "选项 1（必填）"; }
+        AppInput { text <=> root.opt2; placeholder: "选项 2（必填）"; }
+        AppInput { text <=> root.opt3; placeholder: "选项 3（可选）"; }
+        AppInput { text <=> root.opt4; placeholder: "选项 4（可选）"; }
+    }
+
+    AppSwitch {
+        label: "实时公开票数";
+        description: "开启后投票过程中即可查看各选项实时得票";
+        checked <=> root.disclosed;
+    }
+
+    HorizontalLayout {
+        alignment: end;
+        spacing: 10px;
+        AppButton {
+            label: "取消";
+            variant: "secondary";
+            clicked => { root.close(); }
+        }
+        AppButton {
+            label: "发起投票";
+            variant: "primary";
+            disabled: root.question == "" || root.opt1 == "" || root.opt2 == "";
+            clicked => {
+                root.submit(root.question, root.opt1, root.opt2, root.opt3, root.opt4, root.disclosed);
+                root.question = "";
+                root.opt1 = "";
+                root.opt2 = "";
+                root.opt3 = "";
+                root.opt4 = "";
+                root.close();
+            }
+        }
+    }
+}
+
+// ==================== 发送位置 ====================
+export component SendLocationDialog inherits FeatureModal {
+    in-out property <string> label: "";
+    in-out property <string> latitude: "31.2304";
+    in-out property <string> longitude: "121.4737";
+
+    callback submit(string, string, string);
+
+    title: "发送位置信息";
+    modal-width: 430px;
+
+    VerticalLayout {
+        spacing: 6px;
+        Text { text: "地点说明"; color: Theme.text-primary; font-size: 12.5px; font-weight: 500; }
+        AppInput { text <=> root.label; placeholder: "例如：集合地点 / 公司楼下"; }
+    }
+
+    HorizontalLayout {
+        spacing: 10px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 6px;
+            Text { text: "纬度（Latitude）"; color: Theme.text-primary; font-size: 12px; }
+            AppInput { text <=> root.latitude; placeholder: "31.2304"; }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 6px;
+            Text { text: "经度（Longitude）"; color: Theme.text-primary; font-size: 12px; }
+            AppInput { text <=> root.longitude; placeholder: "121.4737"; }
+        }
+    }
+
+    HorizontalLayout {
+        alignment: end;
+        spacing: 10px;
+        AppButton { label: "取消"; variant: "secondary"; clicked => { root.close(); } }
+        AppButton {
+            label: "发送位置";
+            icon: "map-pin";
+            variant: "primary";
+            disabled: root.latitude == "" || root.longitude == "";
+            clicked => {
+                root.submit(root.label, root.latitude, root.longitude);
+                root.close();
+            }
+        }
+    }
+}
+
+// ==================== 空间子房间浏览与管理（SpaceService） ====================
+export component SpaceBrowseDialog inherits FeatureModal {
+    in property <string> space-id: "";
+    in property <string> space-name: "";
+    in property <bool> loading: false;
+    in property <[SpaceChildRoomItemData]> children: [];
+
+    callback join-room(string);
+    callback open-room(string);
+    callback leave-space(string);
+
+    title: "探索空间：" + root.space-name;
+    modal-width: 560px;
+
+    ScrollView {
+        height: 310px;
+        content-width: self.visible-width;
+
+        VerticalLayout {
+            spacing: 8px;
+            alignment: start;
+
+            if root.loading: Text {
+                text: "正在拉取空间层级房间...";
+                color: Theme.text-muted;
+                font-size: 12.5px;
+                horizontal-alignment: center;
+            }
+
+            if !root.loading && root.children.length == 0: Text {
+                text: "该空间下暂无可展示的子房间。";
+                color: Theme.text-muted;
+                font-size: 12.5px;
+                horizontal-alignment: center;
+            }
+
+            for child in root.children: Rectangle {
+                border-radius: Theme.radius-md;
+                background: Theme.bg-surface-elevated;
+                border-width: 1px;
+                border-color: Theme.border;
+                height: sc-row.preferred-height;
+
+                sc-row := HorizontalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 3px;
+                        Text {
+                            text: (child.is-space ? "[子空间] " : "") + child.name;
+                            color: Theme.text-primary;
+                            font-size: 13px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                        if child.topic != "": Text {
+                            text: child.topic;
+                            color: Theme.text-secondary;
+                            font-size: 11.5px;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: "\{child.member-count} 位成员 · " + child.join-rule;
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                        }
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 0;
+                        alignment: center;
+                        if child.is-joined && !child.is-space: AppButton {
+                            label: "打开";
+                            variant: "secondary";
+                            btn-height: 28px;
+                            clicked => {
+                                root.open-room(child.room-id);
+                                root.close();
+                            }
+                        }
+                        if !child.is-joined: AppButton {
+                            label: "加入";
+                            variant: "primary";
+                            btn-height: 28px;
+                            clicked => {
+                                root.join-room(child.canonical-alias != "" ? child.canonical-alias : child.room-id);
+                                root.close();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        alignment: space-between;
+        AppButton {
+            label: "退出此空间";
+            variant: "danger";
+            btn-height: 32px;
+            clicked => {
+                root.leave-space(root.space-id);
+                root.close();
+            }
+        }
+        AppButton {
+            label: "关闭";
+            variant: "secondary";
+            btn-height: 32px;
+            clicked => { root.close(); }
+        }
+    }
+}
+
+// ==================== 扫码免密登录（MSC4108） ====================
+export component QrLoginDialog inherits FeatureModal {
+    in property <bool> busy: false;
+    in property <string> status-text: "";
+    in property <string> check-code: "";
+    in property <bool> needs-check-code: false;
+    in property <string> error-text: "";
+    in property <bool> has-qr: false;
+    in property <image> qr-image;
+
+    in-out property <string> check-code-input: "";
+
+    callback submit-check-code(string);
+    callback cancel-login();
+
+    title: "扫码登录";
+    modal-width: 420px;
+
+    if root.status-text != "": Text {
+        text: root.status-text;
+        color: Theme.text-primary;
+        font-size: 13px;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+    }
+
+    if root.has-qr: HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 224px;
+            height: 224px;
+            border-radius: Theme.radius-md;
+            background: #ffffff;
+            border-width: 1px;
+            border-color: Theme.border;
+            Image {
+                x: 8px;
+                y: 8px;
+                width: 208px;
+                height: 208px;
+                source: root.qr-image;
+                image-fit: contain;
+            }
+        }
+    }
+
+    if root.needs-check-code: HorizontalLayout {
+        spacing: 8px;
+        AppInput {
+            horizontal-stretch: 1;
+            text <=> root.check-code-input;
+            placeholder: "输入 2 位数字核对码（如 42）";
+            accepted => {
+                if root.check-code-input != "" {
+                    root.submit-check-code(root.check-code-input);
+                    root.check-code-input = "";
+                }
+            }
+        }
+        AppButton {
+            label: "提交";
+            variant: "primary";
+            disabled: root.check-code-input == "" || root.busy;
+            clicked => {
+                root.submit-check-code(root.check-code-input);
+                root.check-code-input = "";
+            }
+        }
+    }
+
+    if root.check-code != "": Rectangle {
+        border-radius: Theme.radius-md;
+        background: Theme.accent-soft;
+        height: 54px;
+        Text {
+            width: 100%;
+            height: 100%;
+            text: "安全核对码：" + root.check-code;
+            color: Theme.accent;
+            font-size: 20px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    if root.error-text != "": Text {
+        text: root.error-text;
+        color: Theme.danger;
+        font-size: 12px;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+    }
+
+    HorizontalLayout {
+        alignment: end;
+        AppButton {
+            label: "取消";
+            variant: "secondary";
+            clicked => { root.cancel-login(); }
+        }
+    }
+}
+
+// ==================== 常用 Emoji 与自定义表情/贴纸包选择器 ====================
+export component StickerPickerDialog inherits FeatureModal {
+    in property <[string]> recent-emojis: [];
+    in property <[StickerItemData]> stickers: [];
+
+    callback pick-emoji(string);
+    callback send-sticker(string, string);
+
+    title: "表情与贴纸包";
+    modal-width: 480px;
+
+    VerticalLayout {
+        spacing: 8px;
+        Text {
+            text: "常用表情（跨设备同步）";
+            color: Theme.text-secondary;
+            font-size: 12px;
+            font-weight: 600;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            for em in root.recent-emojis: Rectangle {
+                width: 34px;
+                height: 34px;
+                border-radius: 8px;
+                background: em-ta.has-hover ? Theme.bg-hover : Theme.bg-surface-elevated;
+                em-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.pick-emoji(em);
+                        root.close();
+                    }
+                }
+                Text {
+                    width: 100%;
+                    height: 100%;
+                    text: em;
+                    font-size: 18px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    Rectangle { height: 1px; background: Theme.border; }
+
+    VerticalLayout {
+        spacing: 8px;
+        Text {
+            text: "房间与空间自定义贴纸包（MSC2545）";
+            color: Theme.text-secondary;
+            font-size: 12px;
+            font-weight: 600;
+        }
+
+        ScrollView {
+            height: 220px;
+            content-width: self.visible-width;
+
+            VerticalLayout {
+                spacing: 6px;
+                alignment: start;
+
+                if root.stickers.length == 0: Text {
+                    text: "当前房间和所属空间暂未配置自定义表情/贴纸包。";
+                    color: Theme.text-muted;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                }
+
+                for st in root.stickers: Rectangle {
+                    border-radius: Theme.radius-md;
+                    background: st-ta.has-hover ? Theme.bg-hover : Theme.bg-surface-elevated;
+                    height: 52px;
+
+                    st-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.send-sticker(st.mxc-uri, st.body);
+                            root.close();
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 10px;
+
+                        if st.has-image: Image {
+                            width: 36px;
+                            height: 36px;
+                            source: st.preview-image;
+                            image-fit: contain;
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 2px;
+                            Text {
+                                text: ":" + st.shortcode + ":  " + st.body;
+                                color: Theme.text-primary;
+                                font-size: 12.5px;
+                                font-weight: 500;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: st.pack-name;
+                                color: Theme.text-muted;
+                                font-size: 10.5px;
+                            }
+                        }
+
+                        Text {
+                            text: "发送";
+                            color: Theme.accent;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ==================== 设备改名与删除管理弹窗 ====================
+export component DeviceManageDialog inherits FeatureModal {
+    in property <string> device-id: "";
+    in-out property <string> device-name: "";
+    in property <bool> is-current: false;
+    in-out property <string> password: "";
+
+    callback rename(string, string);
+    callback remove-device(string, string);
+
+    title: "管理设备：" + root.device-id;
+    modal-width: 440px;
+
+    VerticalLayout {
+        spacing: 8px;
+        Text { text: "修改设备名称"; color: Theme.text-primary; font-size: 12.5px; font-weight: 600; }
+        HorizontalLayout {
+            spacing: 8px;
+            AppInput {
+                horizontal-stretch: 1;
+                text <=> root.device-name;
+                placeholder: "输入新的设备显示名称";
+            }
+            AppButton {
+                label: "保存";
+                variant: "primary";
+                btn-height: 38px;
+                disabled: root.device-name == "";
+                clicked => {
+                    root.rename(root.device-id, root.device-name);
+                    root.close();
+                }
+            }
+        }
+    }
+
+    if !root.is-current: Rectangle { height: 1px; background: Theme.border; }
+
+    if !root.is-current: VerticalLayout {
+        spacing: 8px;
+        Text { text: "远程移除并登出该设备"; color: Theme.danger; font-size: 12.5px; font-weight: 600; }
+        Text {
+            text: "若服务器开启了密码二次认证（UIAA），请填写当前账户密码后再移除。";
+            color: Theme.text-secondary;
+            font-size: 11.5px;
+            wrap: word-wrap;
+        }
+        AppInput {
+            text <=> root.password;
+            placeholder: "当前账户密码（部分服务器需要）";
+            password: true;
+        }
+        HorizontalLayout {
+            alignment: end;
+            AppButton {
+                label: "移除该设备";
+                icon: "trash";
+                variant: "danger";
+                btn-height: 34px;
+                clicked => {
+                    root.remove-device(root.device-id, root.password);
+                    root.password = "";
+                    root.close();
+                }
+            }
+        }
+    }
+}
+
+// ==================== 手动导出 / 导入 E2EE 房间密钥文件 ====================
+export component KeyTransferDialog inherits FeatureModal {
+    in-out property <string> passphrase: "";
+
+    callback export-keys(string);
+    callback import-keys(string);
+
+    title: "手动导出 / 导入加密房间密钥";
+    modal-width: 440px;
+
+    Text {
+        text: "设置或输入保护密码以加密导出本地所有 Megolm 房间密钥，或从已有密钥文件导入。";
+        color: Theme.text-secondary;
+        font-size: 12.5px;
+        wrap: word-wrap;
+    }
+
+    AppInput {
+        text <=> root.passphrase;
+        leading-icon: "key";
+        placeholder: "输入密钥文件保护密码";
+        password: true;
+    }
+
+    HorizontalLayout {
+        alignment: end;
+        spacing: 10px;
+        AppButton {
+            label: "从文件导入";
+            variant: "secondary";
+            disabled: root.passphrase == "";
+            clicked => {
+                root.import-keys(root.passphrase);
+                root.passphrase = "";
+                root.close();
+            }
+        }
+        AppButton {
+            label: "导出到下载目录";
+            variant: "primary";
+            disabled: root.passphrase == "";
+            clicked => {
+                root.export-keys(root.passphrase);
+                root.passphrase = "";
+                root.close();
+            }
+        }
+    }
+}

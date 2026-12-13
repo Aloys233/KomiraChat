@@ -12,6 +12,9 @@ export component LoginView inherits Rectangle {
     in property <string> error-message: "";
 
     callback login-submitted(string, string, string);
+    callback login-sso-clicked(string);
+    callback login-oauth-clicked(string);
+    callback login-qr-clicked(string);
     callback toggle-theme();
 
     background: Theme.bg-app;
@@ -60,19 +63,11 @@ export component LoginView inherits Rectangle {
 
                         HorizontalLayout {
                             alignment: center;
-                            Rectangle {
-                                width: 52px;
-                                height: 52px;
-                                border-radius: 14px;
-                                background: Theme.accent;
-
-                                AppIcon {
-                                    x: (parent.width - self.width) / 2;
-                                    y: (parent.height - self.height) / 2;
-                                    name: "brand";
-                                    size: 26px;
-                                    icon-color: #ffffff;
-                                }
+                            Image {
+                                width: 56px;
+                                height: 56px;
+                                source: @image-url("../assets/logo.png");
+                                image-fit: contain;
                             }
                         }
 
@@ -199,6 +194,52 @@ export component LoginView inherits Rectangle {
                             disabled: root.is-loading || root.username == "" || root.password == "";
                             clicked => {
                                 root.login-submitted(root.homeserver, root.username, root.password);
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: center;
+
+                            Rectangle { vertical-stretch: 0; horizontal-stretch: 1; height: 1px; y: 8px; background: Theme.border; }
+                            Text {
+                                text: "其他登录方式";
+                                color: Theme.text-muted;
+                                font-size: 11px;
+                                vertical-alignment: center;
+                            }
+                            Rectangle { vertical-stretch: 0; horizontal-stretch: 1; height: 1px; y: 8px; background: Theme.border; }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            AppButton {
+                                horizontal-stretch: 1;
+                                label: "SSO";
+                                icon: "globe";
+                                variant: "secondary";
+                                btn-height: 34px;
+                                disabled: root.is-loading || root.homeserver == "";
+                                clicked => { root.login-sso-clicked(root.homeserver); }
+                            }
+                            AppButton {
+                                horizontal-stretch: 1;
+                                label: "OAuth 2.0";
+                                icon: "shield";
+                                variant: "secondary";
+                                btn-height: 34px;
+                                disabled: root.is-loading || root.homeserver == "";
+                                clicked => { root.login-oauth-clicked(root.homeserver); }
+                            }
+                            AppButton {
+                                horizontal-stretch: 1;
+                                label: "扫码登录";
+                                icon: "qr";
+                                variant: "secondary";
+                                btn-height: 34px;
+                                disabled: root.is-loading || root.homeserver == "";
+                                clicked => { root.login-qr-clicked(root.homeserver); }
                             }
                         }
                     }

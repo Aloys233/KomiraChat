@@ -50,7 +50,13 @@ component FloatingActionBar inherits Rectangle {
     in property <bool> can-edit: false;
     in property <bool> can-copy: false;
     in property <bool> can-redact: false;
+    in property <bool> is-edited: false;
+    in property <bool> is-pinned: false;
     callback reply();
+    callback thread();
+    callback pin();
+    callback history();
+    callback permalink();
     callback edit();
     callback copy();
     callback react(string);
@@ -86,13 +92,29 @@ component FloatingActionBar inherits Rectangle {
             icon: "reply";
             clicked => { root.reply(); }
         }
+        ToolbarIconBtn {
+            icon: "thread";
+            clicked => { root.thread(); }
+        }
+        ToolbarIconBtn {
+            icon: "pin";
+            clicked => { root.pin(); }
+        }
         if root.can-edit: ToolbarIconBtn {
             icon: "edit";
             clicked => { root.edit(); }
         }
+        if root.is-edited: ToolbarIconBtn {
+            icon: "history";
+            clicked => { root.history(); }
+        }
         if root.can-copy: ToolbarIconBtn {
             icon: "copy";
             clicked => { root.copy(); }
+        }
+        ToolbarIconBtn {
+            icon: "link";
+            clicked => { root.permalink(); }
         }
         if root.can-redact: ToolbarIconBtn {
             icon: "trash";
@@ -146,16 +168,76 @@ component ReactionChip inherits Rectangle {
     }
 }
 
+// 气泡内的元信息：置顶 / 已编辑 / 发送状态与上传进度 / 时间
+component MessageMeta inherits HorizontalLayout {
+    in property <bool> own: false;
+    in property <string> timestamp: "";
+    in property <bool> edited: false;
+    in property <bool> pinned: false;
+    in property <int> send-state: 0;
+    in property <int> upload-progress: -1;
+
+    spacing: 5px;
+
+    if root.pinned: Text {
+        text: "置顶";
+        color: root.own ? Theme.bubble-own-meta : Theme.accent;
+        font-size: 10.5px;
+        font-weight: 600;
+        wrap: no-wrap;
+    }
+
+    if root.edited: Text {
+        text: "已编辑";
+        color: root.own ? Theme.bubble-own-meta : Theme.text-muted;
+        font-size: 10.5px;
+        wrap: no-wrap;
+    }
+
+    if root.send-state == 1: Text {
+        text: root.upload-progress >= 0 ? ("上传中 \{root.upload-progress}%") : "发送中";
+        color: root.own ? Theme.bubble-own-meta : Theme.text-muted;
+        font-size: 10.5px;
+        wrap: no-wrap;
+    }
+
+    if root.send-state == 2: Text {
+        text: "发送失败";
+        color: root.own ? #ffd6d6 : Theme.danger;
+        font-size: 10.5px;
+        font-weight: 600;
+        wrap: no-wrap;
+    }
+
+    Text {
+        text: root.timestamp;
+        color: root.own ? Theme.bubble-own-meta : Theme.text-muted;
+        font-size: 10.5px;
+        wrap: no-wrap;
+    }
+}
+
 export component MessageItem inherits VerticalLayout {
     in property <MessageItemData> msg;
     in property <LayoutMode> layout-mode: LayoutMode.bubble;
 
     callback reply-clicked(string, string, string);
+    callback thread-clicked(string);
+    callback pin-clicked(string);
+    callback history-clicked(string);
+    callback permalink-clicked(string);
     callback edit-clicked(string, string);
     callback copy-clicked(string);
     callback react-clicked(string, string);
     callback redact-clicked(string);
     callback image-clicked(image, string);
+    callback download-clicked(string);
+    callback vote-poll-clicked(string, string);
+    callback end-poll-clicked(string);
+    callback retry-send-clicked(string, string);
+    callback abort-send-clicked(string, string);
+    callback retry-decryption-clicked(string);
+    callback jump-reply-clicked(string);
     callback open-recovery-clicked();
 
     padding: 0px;
@@ -220,8 +302,38 @@ export component MessageItem inherits VerticalLayout {
         }
     }
 
+    // 6 = 未读消息分割线
+    if root.msg.kind == 6: HorizontalLayout {
+        padding-top: 12px;
+        padding-bottom: 12px;
+        padding-left: 32px;
+        padding-right: 32px;
+        spacing: 12px;
+        alignment: center;
+
+        Rectangle {
+            horizontal-stretch: 1;
+            height: 1px;
+            y: 8px;
+            background: Theme.accent;
+        }
+        Text {
+            text: root.msg.body != "" ? root.msg.body : "以下为未读消息";
+            color: Theme.accent;
+            font-size: 11px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            height: 1px;
+            y: 8px;
+            background: Theme.accent;
+        }
+    }
+
     // ==================== 风格一：Apple 气泡模式（确定宽度居中版心 + 精准左右对齐 + 零抖动侧浮操作栏） ====================
-    if root.msg.kind != 2 && root.msg.kind != 5 && root.layout-mode == LayoutMode.bubble: Rectangle {
+    if root.msg.kind != 2 && root.msg.kind != 5 && root.msg.kind != 6 && root.layout-mode == LayoutMode.bubble: Rectangle {
         background: transparent;
         height: bubble-row.preferred-height;
 
@@ -229,13 +341,12 @@ export component MessageItem inherits VerticalLayout {
             width: 100%;
             height: 100%;
             mouse-cursor: default;
-        }
 
-        // 确定宽度的居中版心（最大 860px），保证左右对齐永远精准不坍缩
-        Rectangle {
-            width: min(parent.width, 860px);
-            x: (parent.width - self.width) / 2;
-            height: parent.height;
+            // 确定宽度的居中版心（最大 860px），保证左右对齐永远精准不坍缩
+            Rectangle {
+                width: min(parent.width, 860px);
+                x: (parent.width - self.width) / 2;
+                height: parent.height;
 
             bubble-row := HorizontalLayout {
                 width: 100%;
@@ -256,9 +367,15 @@ export component MessageItem inherits VerticalLayout {
                     alignment: center;
                     FloatingActionBar {
                         can-edit: root.msg.is-editable;
-                        can-copy: root.msg.kind == 0 && root.msg.body != "";
+                        can-copy: (root.msg.kind == 0 || root.msg.kind == 9) && root.msg.body != "";
                         can-redact: true;
+                        is-edited: root.msg.is-edited;
+                        is-pinned: root.msg.is-pinned;
                         reply => { root.reply-clicked(root.msg.event-id, root.msg.sender-name, root.msg.body); }
+                        thread => { root.thread-clicked(root.msg.event-id); }
+                        pin => { root.pin-clicked(root.msg.event-id); }
+                        history => { root.history-clicked(root.msg.event-id); }
+                        permalink => { root.permalink-clicked(root.msg.event-id); }
                         edit => { root.edit-clicked(root.msg.event-id, root.msg.body); }
                         copy => { root.copy-clicked(root.msg.body); }
                         react(emoji) => { root.react-clicked(root.msg.event-id, emoji); }
@@ -296,7 +413,31 @@ export component MessageItem inherits VerticalLayout {
                         wrap: no-wrap;
                     }
 
-                    Rectangle {
+                    bubble-card := Rectangle {
+                        // 短的单行文本消息：把时间并入文字同一行，避免单独占一行撑高气泡
+                        property <length> max-inner: min(bubble-row.width - 120px, 520px) - 28px;
+                        property <bool> inline-meta: root.msg.kind == 0
+                            && root.msg.body != ""
+                            && body-measure.preferred-height < Theme.message-font-size * 1.8
+                            && body-measure.preferred-width + 10px + meta-measure.preferred-width <= self.max-inner;
+
+                        // 仅用于测量的不可见元素（不参与布局）
+                        body-measure := Text {
+                            visible: false;
+                            text: root.msg.body;
+                            font-size: Theme.message-font-size;
+                            wrap: no-wrap;
+                        }
+                        meta-measure := MessageMeta {
+                            visible: false;
+                            own: root.msg.is-own;
+                            timestamp: root.msg.timestamp;
+                            edited: root.msg.is-edited;
+                            pinned: root.msg.is-pinned;
+                            send-state: root.msg.send-state;
+                            upload-progress: root.msg.upload-progress;
+                        }
+
                         border-radius: Theme.radius-lg;
                         background: root.msg.kind == 3
                             ? Theme.bg-surface
@@ -312,11 +453,20 @@ export component MessageItem inherits VerticalLayout {
                             padding-bottom: 9px;
                             spacing: 7px;
 
-                            // 引用回复块
+                            // 引用回复块（点击可跳转至原消息上下文）
                             if root.msg.reply-preview != "": Rectangle {
                                 border-radius: Theme.radius-sm;
                                 clip: true;
                                 background: root.msg.is-own ? Theme.bubble-own-quote : Theme.bg-surface-elevated;
+
+                                TouchArea {
+                                    mouse-cursor: root.msg.reply-event-id != "" ? pointer : default;
+                                    clicked => {
+                                        if root.msg.reply-event-id != "" {
+                                            root.jump-reply-clicked(root.msg.reply-event-id);
+                                        }
+                                    }
+                                }
 
                                 HorizontalLayout {
                                     padding-left: 8px;
@@ -426,12 +576,164 @@ export component MessageItem inherits VerticalLayout {
                                 }
                                 HorizontalLayout {
                                     alignment: start;
+                                    spacing: 8px;
+                                    if root.msg.utd-session-id != "": AppButton {
+                                        label: "重试解密";
+                                        icon: "refresh";
+                                        variant: "secondary";
+                                        btn-height: 30px;
+                                        clicked => { root.retry-decryption-clicked(root.msg.utd-session-id); }
+                                    }
                                     AppButton {
                                         label: "使用恢复密钥";
                                         icon: "key";
                                         variant: "secondary";
                                         btn-height: 30px;
                                         clicked => { root.open-recovery-clicked(); }
+                                    }
+                                }
+                            }
+
+                            // 7 = 互动投票卡片
+                            if root.msg.kind == 7: VerticalLayout {
+                                spacing: 8px;
+                                min-width: 240px;
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    AppIcon {
+                                        name: "poll";
+                                        size: 15px;
+                                        icon-color: root.msg.is-own ? #ffffff : Theme.accent;
+                                    }
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: root.msg.poll-question;
+                                        color: root.msg.is-own ? Theme.bubble-own-text : Theme.text-primary;
+                                        font-size: 13.5px;
+                                        font-weight: 600;
+                                        wrap: word-wrap;
+                                    }
+                                }
+
+                                for opt in root.msg.poll-options: Rectangle {
+                                    height: 34px;
+                                    border-radius: Theme.radius-sm;
+                                    background: opt.is-selected
+                                        ? (root.msg.is-own ? #ffffff33 : Theme.accent-soft)
+                                        : (root.msg.is-own ? #ffffff18 : Theme.bg-surface-elevated);
+                                    border-width: 1px;
+                                    border-color: opt.is-selected ? (root.msg.is-own ? #ffffffaa : Theme.accent) : Theme.border;
+                                    clip: true;
+
+                                    TouchArea {
+                                        enabled: !root.msg.poll-ended && root.msg.event-id != "";
+                                        mouse-cursor: self.enabled ? pointer : default;
+                                        clicked => { root.vote-poll-clicked(root.msg.event-id, opt.id); }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-left: 10px;
+                                        padding-right: 10px;
+                                        spacing: 8px;
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: (opt.is-selected ? "✓ " : "") + opt.text;
+                                            color: root.msg.is-own ? #ffffff : Theme.text-primary;
+                                            font-size: 12.5px;
+                                            font-weight: opt.is-selected ? 600 : 400;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: "\{opt.votes} 票 (\{opt.percent}%)";
+                                            color: root.msg.is-own ? Theme.bubble-own-meta : Theme.text-secondary;
+                                            font-size: 11px;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: space-between;
+                                    Text {
+                                        text: (root.msg.poll-ended ? "已结束 · " : "") + "共 \{root.msg.poll-total-votes} 票";
+                                        color: root.msg.is-own ? Theme.bubble-own-meta : Theme.text-muted;
+                                        font-size: 11px;
+                                        vertical-alignment: center;
+                                    }
+                                    if root.msg.is-own && !root.msg.poll-ended && root.msg.event-id != "": AppButton {
+                                        label: "结束投票";
+                                        variant: "secondary";
+                                        btn-height: 24px;
+                                        clicked => { root.end-poll-clicked(root.msg.event-id); }
+                                    }
+                                }
+                            }
+
+                            // 8 = 可下载解密附件（文件 / 音频 / 视频）
+                            if root.msg.kind == 8: HorizontalLayout {
+                                spacing: 10px;
+                                min-width: 210px;
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+                                    Text {
+                                        text: root.msg.attachment-filename != "" ? root.msg.attachment-filename : root.msg.body;
+                                        color: root.msg.is-own ? Theme.bubble-own-text : Theme.text-primary;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: root.msg.attachment-size;
+                                        color: root.msg.is-own ? Theme.bubble-own-meta : Theme.text-secondary;
+                                        font-size: 11px;
+                                    }
+                                }
+
+                                if root.msg.event-id != "": VerticalLayout {
+                                    horizontal-stretch: 0;
+                                    alignment: center;
+                                    AppButton {
+                                        label: "下载";
+                                        icon: "download";
+                                        variant: "secondary";
+                                        btn-height: 28px;
+                                        clicked => { root.download-clicked(root.msg.event-id); }
+                                    }
+                                }
+                            }
+
+                            // 9 = 地理位置消息
+                            if root.msg.kind == 9: HorizontalLayout {
+                                spacing: 8px;
+                                VerticalLayout {
+                                    horizontal-stretch: 0;
+                                    alignment: center;
+                                    AppIcon {
+                                        name: "map-pin";
+                                        size: 18px;
+                                        icon-color: root.msg.is-own ? #ffffff : Theme.accent;
+                                    }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+                                    Text {
+                                        text: root.msg.body;
+                                        color: root.msg.is-own ? Theme.bubble-own-text : Theme.text-primary;
+                                        font-size: 13px;
+                                        font-weight: 500;
+                                        wrap: word-wrap;
+                                    }
+                                    if root.msg.location-uri != "": Text {
+                                        text: root.msg.location-uri;
+                                        color: root.msg.is-own ? Theme.bubble-own-meta : Theme.text-secondary;
+                                        font-size: 11px;
+                                        overflow: elide;
                                     }
                                 }
                             }
@@ -445,7 +747,7 @@ export component MessageItem inherits VerticalLayout {
                             }
 
                             // 正文文本（文本消息或非空图片说明）
-                            if root.msg.kind == 0 && root.msg.body != "": Text {
+                            if root.msg.kind == 0 && root.msg.body != "" && !bubble-card.inline-meta: Text {
                                 text: root.msg.body;
                                 color: root.msg.is-own ? Theme.bubble-own-text : Theme.text-primary;
                                 font-size: Theme.message-font-size;
@@ -453,36 +755,88 @@ export component MessageItem inherits VerticalLayout {
                                 wrap: word-wrap;
                             }
 
-                            // 底部元信息
-                            HorizontalLayout {
-                                alignment: end;
-                                spacing: 6px;
-
-                                if root.msg.is-edited: Text {
-                                    text: "已编辑";
-                                    color: root.msg.is-own ? Theme.bubble-own-meta : Theme.text-muted;
-                                    font-size: 10.5px;
-                                }
-
-                                if root.msg.send-state == 1: Text {
-                                    text: "发送中";
-                                    color: root.msg.is-own ? Theme.bubble-own-meta : Theme.text-muted;
-                                    font-size: 10.5px;
-                                }
-
-                                if root.msg.send-state == 2: Text {
-                                    text: "发送失败";
-                                    color: root.msg.is-own ? #ffd6d6 : Theme.danger;
-                                    font-size: 10.5px;
-                                    font-weight: 600;
-                                }
+                            // 单行短消息：正文与时间同一行
+                            if bubble-card.inline-meta: HorizontalLayout {
+                                spacing: 10px;
+                                alignment: start;
 
                                 Text {
-                                    text: root.msg.timestamp;
-                                    color: root.msg.is-own ? Theme.bubble-own-meta : Theme.text-muted;
-                                    font-size: 10.5px;
+                                    horizontal-stretch: 0;
+                                    text: root.msg.body;
+                                    color: root.msg.is-own ? Theme.bubble-own-text : Theme.text-primary;
+                                    font-size: Theme.message-font-size;
+                                    font-weight: 400;
+                                    wrap: no-wrap;
+                                    vertical-alignment: center;
+                                }
+
+                                VerticalLayout {
+                                    horizontal-stretch: 0;
+                                    alignment: end;
+                                    padding-bottom: 1px;
+                                    MessageMeta {
+                                        own: root.msg.is-own;
+                                        timestamp: root.msg.timestamp;
+                                        edited: root.msg.is-edited;
+                                        pinned: root.msg.is-pinned;
+                                        send-state: root.msg.send-state;
+                                        upload-progress: root.msg.upload-progress;
+                                    }
                                 }
                             }
+
+                            // 其余消息（多行文本 / 图片 / 撤回等）：元信息放在右下角
+                            if !bubble-card.inline-meta: HorizontalLayout {
+                                alignment: end;
+                                MessageMeta {
+                                    own: root.msg.is-own;
+                                    timestamp: root.msg.timestamp;
+                                    edited: root.msg.is-edited;
+                                    pinned: root.msg.is-pinned;
+                                    send-state: root.msg.send-state;
+                                    upload-progress: root.msg.upload-progress;
+                                }
+                            }
+
+                            // 发送失败快捷重试 / 取消按钮
+                            if root.msg.send-state == 2: HorizontalLayout {
+                                alignment: end;
+                                spacing: 6px;
+                                AppButton {
+                                    label: "重试";
+                                    icon: "refresh";
+                                    variant: "secondary";
+                                    btn-height: 24px;
+                                    clicked => { root.retry-send-clicked(root.msg.txn-id, root.msg.event-id); }
+                                }
+                                AppButton {
+                                    label: "取消";
+                                    variant: "danger";
+                                    btn-height: 24px;
+                                    clicked => { root.abort-send-clicked(root.msg.txn-id, root.msg.event-id); }
+                                }
+                            }
+                        }
+                    }
+
+                    // 话题串回复入口与已读回执摘要
+                    if root.msg.thread-reply-count > 0 || root.msg.read-receipt-count > 0: HorizontalLayout {
+                        spacing: 8px;
+                        alignment: root.msg.is-own ? end : start;
+
+                        if root.msg.thread-reply-count > 0 && root.msg.event-id != "": AppButton {
+                            label: "\{root.msg.thread-reply-count} 条话题回复";
+                            icon: "thread";
+                            variant: "ghost";
+                            btn-height: 22px;
+                            clicked => { root.thread-clicked(root.msg.event-id); }
+                        }
+
+                        if root.msg.read-receipt-count > 0: Text {
+                            text: root.msg.read-receipt-summary;
+                            color: Theme.text-muted;
+                            font-size: 10.5px;
+                            vertical-alignment: center;
                         }
                     }
 
@@ -506,9 +860,15 @@ export component MessageItem inherits VerticalLayout {
                     alignment: center;
                     FloatingActionBar {
                         can-edit: false;
-                        can-copy: root.msg.kind == 0 && root.msg.body != "";
+                        can-copy: (root.msg.kind == 0 || root.msg.kind == 9) && root.msg.body != "";
                         can-redact: false;
+                        is-edited: root.msg.is-edited;
+                        is-pinned: root.msg.is-pinned;
                         reply => { root.reply-clicked(root.msg.event-id, root.msg.sender-name, root.msg.body); }
+                        thread => { root.thread-clicked(root.msg.event-id); }
+                        pin => { root.pin-clicked(root.msg.event-id); }
+                        history => { root.history-clicked(root.msg.event-id); }
+                        permalink => { root.permalink-clicked(root.msg.event-id); }
                         edit => {}
                         copy => { root.copy-clicked(root.msg.body); }
                         react(emoji) => { root.react-clicked(root.msg.event-id, emoji); }
@@ -521,11 +881,12 @@ export component MessageItem inherits VerticalLayout {
                     horizontal-stretch: 1;
                 }
             }
+            }
         }
     }
 
     // ==================== 风格二：Apple 极简紧凑信息流（确定宽度居中版心 + 右上角浮层操作栏） ====================
-    if root.msg.kind != 2 && root.msg.kind != 5 && root.layout-mode == LayoutMode.compact: Rectangle {
+    if root.msg.kind != 2 && root.msg.kind != 5 && root.msg.kind != 6 && root.layout-mode == LayoutMode.compact: Rectangle {
         background: transparent;
         height: compact-row.preferred-height;
 
@@ -544,9 +905,8 @@ export component MessageItem inherits VerticalLayout {
                 width: 100%;
                 height: 100%;
                 mouse-cursor: default;
-            }
 
-            compact-row := HorizontalLayout {
+                compact-row := HorizontalLayout {
                 width: 100%;
                 padding-left: 16px;
                 padding-right: 16px;
@@ -743,6 +1103,85 @@ export component MessageItem inherits VerticalLayout {
                         wrap: word-wrap;
                     }
 
+                    if root.msg.kind == 7: VerticalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: "[投票] " + root.msg.poll-question + "（共 \{root.msg.poll-total-votes} 票）";
+                            color: Theme.text-primary;
+                            font-size: 13px;
+                            font-weight: 600;
+                            wrap: word-wrap;
+                        }
+                        for opt in root.msg.poll-options: AppButton {
+                            label: (opt.is-selected ? "✓ " : "") + opt.text + " · \{opt.votes} 票 (\{opt.percent}%)";
+                            variant: opt.is-selected ? "primary" : "secondary";
+                            btn-height: 28px;
+                            disabled: root.msg.poll-ended;
+                            clicked => { root.vote-poll-clicked(root.msg.event-id, opt.id); }
+                        }
+                    }
+
+                    if root.msg.kind == 8: HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        Text {
+                            text: root.msg.attachment-filename + " (" + root.msg.attachment-size + ")";
+                            color: Theme.text-primary;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                        }
+                        if root.msg.event-id != "": AppButton {
+                            label: "下载";
+                            icon: "download";
+                            variant: "secondary";
+                            btn-height: 26px;
+                            clicked => { root.download-clicked(root.msg.event-id); }
+                        }
+                    }
+
+                    if root.msg.kind == 9: Text {
+                        text: "📍 " + root.msg.body + " (" + root.msg.location-uri + ")";
+                        color: Theme.text-primary;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+
+                    if root.msg.send-state == 2: HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        AppButton {
+                            label: "重试发送";
+                            icon: "refresh";
+                            variant: "secondary";
+                            btn-height: 24px;
+                            clicked => { root.retry-send-clicked(root.msg.txn-id, root.msg.event-id); }
+                        }
+                        AppButton {
+                            label: "取消";
+                            variant: "danger";
+                            btn-height: 24px;
+                            clicked => { root.abort-send-clicked(root.msg.txn-id, root.msg.event-id); }
+                        }
+                    }
+
+                    if root.msg.thread-reply-count > 0 || root.msg.read-receipt-count > 0: HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        if root.msg.thread-reply-count > 0 && root.msg.event-id != "": AppButton {
+                            label: "\{root.msg.thread-reply-count} 条话题回复";
+                            icon: "thread";
+                            variant: "ghost";
+                            btn-height: 22px;
+                            clicked => { root.thread-clicked(root.msg.event-id); }
+                        }
+                        if root.msg.read-receipt-count > 0: Text {
+                            text: root.msg.read-receipt-summary;
+                            color: Theme.text-muted;
+                            font-size: 10.5px;
+                            vertical-alignment: center;
+                        }
+                    }
+
                     if root.msg.reactions.length > 0: HorizontalLayout {
                         spacing: 5px;
                         alignment: start;
@@ -762,13 +1201,20 @@ export component MessageItem inherits VerticalLayout {
                 x: parent.width - self.width - 12px;
                 y: 4px;
                 can-edit: root.msg.is-editable;
-                can-copy: root.msg.kind == 0 && root.msg.body != "";
+                can-copy: (root.msg.kind == 0 || root.msg.kind == 9) && root.msg.body != "";
                 can-redact: root.msg.is-own;
+                is-edited: root.msg.is-edited;
+                is-pinned: root.msg.is-pinned;
                 reply => { root.reply-clicked(root.msg.event-id, root.msg.sender-name, root.msg.body); }
+                thread => { root.thread-clicked(root.msg.event-id); }
+                pin => { root.pin-clicked(root.msg.event-id); }
+                history => { root.history-clicked(root.msg.event-id); }
+                permalink => { root.permalink-clicked(root.msg.event-id); }
                 edit => { root.edit-clicked(root.msg.event-id, root.msg.body); }
                 copy => { root.copy-clicked(root.msg.body); }
                 react(emoji) => { root.react-clicked(root.msg.event-id, emoji); }
                 redact => { root.redact-clicked(root.msg.event-id); }
+            }
             }
         }
     }

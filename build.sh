@@ -23,6 +23,8 @@ ${PKG_NAME} v${PKG_VERSION} Release 编译脚本（默认 Skia 渲染器）
   -c, --check      仅执行 release 语法与类型检查
   -t, --test       执行 clippy 静态检查与单元测试
       --offline    使用本地缓存离线编译 (--offline)
+      --install-desktop
+                   (Linux) 安装桌面入口与图标到 ~/.local/share，使任务栏/窗口显示 Logo
       --clean      清理 target/ 构建目录
   -h, --help       显示本帮助信息
 
@@ -50,6 +52,9 @@ while [[ $# -gt 0 ]]; do
         --clean)
             ACTION="clean"
             ;;
+        --install-desktop)
+            ACTION="install-desktop"
+            ;;
         -h|--help)
             print_help
             exit 0
@@ -76,6 +81,28 @@ fi
 echo "==> 项目: ${PKG_NAME} v${PKG_VERSION} (release · Skia) | 动作: ${ACTION}"
 
 case "$ACTION" in
+    install-desktop)
+        BIN_PATH="${ROOT_DIR}/target/release/${PKG_NAME}"
+        APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
+        ICON_DIR="${APP_DIR}/icons/hicolor/256x256/apps"
+        mkdir -p "${APP_DIR}/applications" "$ICON_DIR"
+        cp "${ROOT_DIR}/ui/assets/logo.png" "${ICON_DIR}/${PKG_NAME}.png"
+        cat > "${APP_DIR}/applications/${PKG_NAME}.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=KomiraChat
+Comment=基于 matrix-rust-sdk 与 Slint 的现代 Matrix 桌面客户端
+Exec="${BIN_PATH}"
+Icon=${PKG_NAME}
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+StartupWMClass=${PKG_NAME}
+EOF
+        command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "${APP_DIR}/applications" || true
+        command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t "${APP_DIR}/icons/hicolor" || true
+        echo "==> 已安装桌面入口: ${APP_DIR}/applications/${PKG_NAME}.desktop"
+        echo "==> 请重启程序（必要时重新登录会话）以刷新任务栏图标。"
+        ;;
     clean)
         cargo clean
         echo "==> 构建目录已清理完成。"

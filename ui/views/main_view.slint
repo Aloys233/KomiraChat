@@ -1,26 +1,36 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "../styles/theme.slint";
-import { LayoutMode, MemberItemData, MessageItemData, RoomItemData } from "../types.slint";
+import {
+    KnockRequestItemData,
+    LayoutMode,
+    MemberItemData,
+    MessageItemData,
+    RoomItemData,
+    SpaceItemData,
+} from "../types.slint";
 import { Avatar } from "../components/avatar.slint";
 import { AppIcon } from "../components/icons.slint";
 import { AppButton, AppIconButton, AppInput } from "../components/controls.slint";
 import { RoomRow } from "../components/room_list.slint";
 import { MessageItem } from "../components/message_item.slint";
 
-component FilterSegment inherits Rectangle {
+// 顶部筛选胶囊（未读 / 人员 / 房间 / 邀请），再次点击已激活的胶囊则取消筛选
+component FilterChip inherits Rectangle {
     in property <string> label;
     in property <int> badge-count: 0;
     in property <bool> active: false;
     callback clicked();
 
-    horizontal-stretch: 1;
-    border-radius: 6px;
-    background: root.active ? Theme.bg-surface : (ta.has-hover ? Theme.bg-hover : transparent);
-    drop-shadow-blur: root.active ? 4px : 0px;
-    drop-shadow-offset-y: root.active ? 1px : 0px;
-    drop-shadow-color: Theme.shadow-subtle;
-    animate background {
-        duration: 180ms;
+    height: 26px;
+    width: chip-row.preferred-width;
+    border-radius: 13px;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent : Theme.border-strong;
+    background: root.active
+        ? Theme.accent-soft
+        : (ta.has-hover ? Theme.bg-hover : transparent);
+    animate background, border-color {
+        duration: 160ms;
         easing: cubic-bezier(0.25, 0.1, 0.25, 1.0);
     }
 
@@ -29,55 +39,190 @@ component FilterSegment inherits Rectangle {
         clicked => { root.clicked(); }
     }
 
-    HorizontalLayout {
-        alignment: center;
+    chip-row := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
         spacing: 4px;
-        padding-left: 4px;
-        padding-right: 4px;
 
         Text {
             text: root.label;
-            color: root.active ? Theme.text-primary : Theme.text-secondary;
+            color: root.active ? Theme.accent : Theme.text-secondary;
             font-size: 12px;
             font-weight: root.active ? 600 : 500;
             vertical-alignment: center;
             wrap: no-wrap;
         }
 
-        if root.badge-count > 0: Rectangle {
-            min-width: 16px;
-            height: 16px;
-            y: (parent.height - self.height) / 2;
-            border-radius: 8px;
-            background: root.active ? Theme.accent : Theme.border-strong;
-
-            HorizontalLayout {
-                padding-left: 4px;
-                padding-right: 4px;
-                Text {
-                    text: root.badge-count > 99 ? "99+" : "\{root.badge-count}";
-                    color: root.active ? Theme.text-on-accent : Theme.text-primary;
-                    font-size: 9.5px;
-                    font-weight: 600;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
+        if root.badge-count > 0: VerticalLayout {
+            alignment: center;
+            Text {
+                text: root.badge-count > 99 ? "99+" : "\{root.badge-count}";
+                color: root.active ? Theme.accent : Theme.text-muted;
+                font-size: 11px;
+                font-weight: 600;
+                wrap: no-wrap;
             }
         }
     }
 }
 
+// 房间列表分组标题（可折叠）：邀请 / 收藏 / 人员 / 房间
+component SectionHeader inherits Rectangle {
+    in property <string> label;
+    in property <int> count: 0;
+    in-out property <bool> collapsed: false;
+
+    height: 34px;
+    background: transparent;
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.collapsed = !root.collapsed; }
+    }
+
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 16px;
+        spacing: 6px;
+
+        VerticalLayout {
+            horizontal-stretch: 0;
+            alignment: center;
+            AppIcon {
+                name: root.collapsed ? "chevron-right" : "chevron-down";
+                size: 12px;
+                icon-color: ta.has-hover ? Theme.text-primary : Theme.text-muted;
+            }
+        }
+
+        Text {
+            horizontal-stretch: 0;
+            text: root.label;
+            color: ta.has-hover ? Theme.text-primary : Theme.text-secondary;
+            font-size: 12.5px;
+            font-weight: 600;
+            vertical-alignment: center;
+            wrap: no-wrap;
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: "\{root.count}";
+            color: Theme.text-muted;
+            font-size: 11.5px;
+            vertical-alignment: center;
+            wrap: no-wrap;
+        }
+    }
+}
+
+// 最左侧空间栏中的单个入口（主页图标 / 空间头像 / 新增按钮）
+component SpaceButton inherits Rectangle {
+    // 图标名（非空时渲染图标，否则渲染头像或首字母）
+    in property <string> icon: "";
+    in property <string> letter: "?";
+    in property <color> tint: Theme.accent;
+    in property <bool> has-image: false;
+    in property <image> avatar-image;
+    in property <bool> selected: false;
+    in property <int> badge-count: 0;
+    callback clicked();
+
+    width: 44px;
+    height: 44px;
+    background: transparent;
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    // 选中态描边圆角框
+    Rectangle {
+        width: 44px;
+        height: 44px;
+        border-radius: 14px;
+        border-width: 2px;
+        border-color: root.selected
+            ? Theme.text-primary
+            : (ta.has-hover ? Theme.border-strong : transparent);
+        animate border-color {
+            duration: 160ms;
+            easing: cubic-bezier(0.25, 0.1, 0.25, 1.0);
+        }
+    }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: ta.pressed ? 32px : 34px;
+        height: self.width;
+        border-radius: 10px;
+        clip: true;
+        background: root.icon != ""
+            ? (root.selected ? Theme.text-primary : Theme.bg-surface-elevated)
+            : root.tint;
+        animate width {
+            duration: 120ms;
+            easing: cubic-bezier(0.25, 0.1, 0.25, 1.0);
+        }
+
+        if root.icon != "": AppIcon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            name: root.icon;
+            size: 18px;
+            icon-color: root.selected ? Theme.bg-surface : Theme.text-secondary;
+        }
+
+        if root.icon == "" && root.has-image: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.avatar-image;
+            image-fit: cover;
+        }
+
+        if root.icon == "" && !root.has-image: Text {
+            width: parent.width;
+            height: parent.height;
+            text: root.letter;
+            color: #ffffff;
+            font-size: 15px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // 未读红点
+    if root.badge-count > 0: Rectangle {
+        x: parent.width - self.width - 1px;
+        y: 1px;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: Theme.accent;
+        border-width: 2px;
+        border-color: Theme.bg-app;
+    }
+}
+
+
 component MemberRow inherits Rectangle {
     in property <MemberItemData> member;
     callback verify-clicked(string);
+    callback promote-clicked(string, int);
+    callback kick-clicked(string);
+    callback ban-clicked(string);
+    callback toggle-ignore-clicked(string, bool);
 
-    height: 44px;
+    height: 48px;
     background: transparent;
 
     HorizontalLayout {
         padding-left: 4px;
         padding-right: 4px;
-        spacing: 10px;
+        spacing: 8px;
 
         VerticalLayout {
             horizontal-stretch: 0;
@@ -101,8 +246,8 @@ component MemberRow inherits Rectangle {
                 alignment: start;
 
                 Text {
-                    text: root.member.display-name;
-                    color: Theme.text-primary;
+                    text: root.member.display-name + (root.member.is-ignored ? " (已屏蔽)" : "");
+                    color: root.member.is-ignored ? Theme.text-muted : Theme.text-primary;
                     font-size: 12.5px;
                     font-weight: 500;
                     overflow: elide;
@@ -121,7 +266,9 @@ component MemberRow inherits Rectangle {
             }
 
             Text {
-                text: root.member.user-id;
+                text: root.member.role-label != ""
+                    ? (root.member.role-label + " · " + root.member.user-id)
+                    : root.member.user-id;
                 color: Theme.text-muted;
                 font-size: 10.5px;
                 overflow: elide;
@@ -129,38 +276,48 @@ component MemberRow inherits Rectangle {
             }
         }
 
-        if root.member.role-label != "": VerticalLayout {
-            horizontal-stretch: 0;
-            alignment: center;
-            Rectangle {
-                height: 18px;
-                width: role-lbl.preferred-width;
-                border-radius: Theme.radius-pill;
-                background: Theme.accent-soft;
-
-                role-lbl := HorizontalLayout {
-                    padding-left: 7px;
-                    padding-right: 7px;
-                    Text {
-                        text: root.member.role-label;
-                        color: Theme.accent;
-                        font-size: 10px;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                    }
-                }
-            }
-        }
-
         if !root.member.is-self: VerticalLayout {
             horizontal-stretch: 0;
             alignment: center;
-            AppIconButton {
-                icon: "shield";
-                size: 26px;
-                icon-size: 13px;
-                active: root.member.is-verified;
-                clicked => { root.verify-clicked(root.member.user-id); }
+            HorizontalLayout {
+                spacing: 2px;
+                AppIconButton {
+                    icon: "shield";
+                    size: 24px;
+                    icon-size: 12px;
+                    active: root.member.is-verified;
+                    clicked => { root.verify-clicked(root.member.user-id); }
+                }
+                AppIconButton {
+                    icon: "star";
+                    size: 24px;
+                    icon-size: 12px;
+                    active: root.member.power-level >= 50;
+                    clicked => {
+                        root.promote-clicked(root.member.user-id, root.member.power-level >= 50 ? 0 : 50);
+                    }
+                }
+                AppIconButton {
+                    icon: "ban";
+                    size: 24px;
+                    icon-size: 12px;
+                    active: root.member.is-ignored;
+                    clicked => { root.toggle-ignore-clicked(root.member.user-id, root.member.is-ignored); }
+                }
+                AppIconButton {
+                    icon: "logout";
+                    size: 24px;
+                    icon-size: 12px;
+                    danger: true;
+                    clicked => { root.kick-clicked(root.member.user-id); }
+                }
+                AppIconButton {
+                    icon: "trash";
+                    size: 24px;
+                    icon-size: 12px;
+                    danger: true;
+                    clicked => { root.ban-clicked(root.member.user-id); }
+                }
             }
         }
     }
@@ -180,6 +337,21 @@ export component MainView inherits Rectangle {
 
     // 房间列表与筛选
     in property <[RoomItemData]> rooms: [];
+    in property <[RoomItemData]> invited-rooms: [];
+    in property <[RoomItemData]> favourite-rooms: [];
+    in property <[RoomItemData]> people-rooms: [];
+    in property <[RoomItemData]> group-rooms: [];
+    in property <[RoomItemData]> low-priority-rooms: [];
+    // 左侧空间栏（空字符串表示「所有聊天」主页）
+    in property <[SpaceItemData]> spaces: [];
+    in-out property <string> selected-space-id: "";
+    in-out property <string> selected-space-name: "";
+    // 分组折叠状态
+    in-out property <bool> collapse-invited: false;
+    in-out property <bool> collapse-favourite: false;
+    in-out property <bool> collapse-people: false;
+    in-out property <bool> collapse-groups: false;
+    in-out property <bool> collapse-low-priority: true;
     in property <string> selected-room-id: "";
     in-out property <string> search-query: "";
     in-out property <int> room-filter-tab: 0;
@@ -197,9 +369,20 @@ export component MainView inherits Rectangle {
     in property <image> active-room-avatar;
     in property <bool> active-room-encrypted: false;
     in property <bool> active-room-invited: false;
+    in property <bool> active-room-favourite: false;
+    in property <bool> active-room-low-priority: false;
+    in property <bool> active-room-marked-unread: false;
+    in property <int> active-room-notification-mode: 0;
+    in property <bool> active-room-has-call: false;
     in property <int> active-room-member-count: 0;
     in property <[MemberItemData]> room-members: [];
+    in property <[KnockRequestItemData]> knock-requests: [];
     in property <string> typing-text: "";
+    in property <bool> focused-event-mode: false;
+    in-out property <string> edit-room-name-draft: "";
+    in-out property <string> edit-room-topic-draft: "";
+    in-out property <int> edit-room-join-rule: 0;
+    in-out property <int> edit-room-history-vis: 0;
 
     // 时间线与输入区
     in property <[MessageItemData]> messages: [];
@@ -234,6 +417,11 @@ export component MainView inherits Rectangle {
     callback room-selected(string);
     callback search-changed(string);
     callback filter-tab-changed(int);
+    callback space-selected(string);
+    callback browse-space-rooms(string);
+    callback open-global-search();
+    callback return-to-live-timeline();
+    callback jump-to-event(string, string);
     callback send-message(string);
     callback draft-edited(string);
     callback load-more-history();
@@ -245,6 +433,37 @@ export component MainView inherits Rectangle {
     callback toggle-reaction(string, string);
     callback redact-message(string);
     callback copy-message(string);
+    callback copy-room-permalink(string);
+    callback copy-event-permalink(string);
+    callback toggle-pin-message(string);
+    callback open-pinned-messages();
+    callback open-edit-history(string);
+    callback open-room-threads();
+    callback open-thread(string);
+    callback open-poll-dialog();
+    callback vote-poll(string, string);
+    callback end-poll(string);
+    callback open-location-dialog();
+    callback open-room-call();
+    callback open-sticker-picker();
+    callback download-attachment(string);
+    callback retry-send-message(string, string);
+    callback abort-send-message(string, string);
+    callback retry-decryption(string);
+    callback toggle-room-favourite(string);
+    callback toggle-room-low-priority(string);
+    callback toggle-room-marked-unread(string);
+    callback set-room-notification-mode(string, int);
+    callback update-room-profile(string, string, string);
+    callback upload-room-avatar(string);
+    callback update-room-privacy(string, int, int);
+    callback kick-member(string);
+    callback ban-member(string);
+    callback set-member-role(string, int);
+    callback ignore-user(string);
+    callback unignore-user(string);
+    callback accept-knock(string);
+    callback decline-knock(string, bool);
     callback preview-image(image, string);
     callback accept-invite(string);
     callback reject-invite(string);
@@ -281,7 +500,139 @@ export component MainView inherits Rectangle {
     HorizontalLayout {
         spacing: 0px;
 
-        // ==================== 左栏：房间导航侧栏 ====================
+        // ==================== 最左侧：空间栏 ====================
+        Rectangle {
+            width: 68px;
+            background: Theme.bg-app;
+
+            VerticalLayout {
+                spacing: 0px;
+
+                // 当前用户头像（点击进入设置；右下角状态点指示同步状态）
+                Rectangle {
+                    height: Theme.header-height;
+                    background: transparent;
+
+                    profile-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-settings-dialog(); }
+                    }
+
+                    Avatar {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        size: 36px;
+                        letter: root.current-user-letter;
+                        bg-color: root.current-user-color;
+                        has-image: root.current-user-has-avatar;
+                        avatar-image: root.current-user-avatar;
+                        show-status: true;
+                        status-color: root.sync-status-kind == 1
+                            ? Theme.success
+                            : (root.sync-status-kind == 3 ? Theme.danger : Theme.warning);
+                        status-ring-color: Theme.bg-app;
+                    }
+                }
+
+                ScrollView {
+                    vertical-stretch: 1;
+                    vertical-scrollbar-policy: always-off;
+                    horizontal-scrollbar-policy: always-off;
+
+                    VerticalLayout {
+                        alignment: start;
+                        spacing: 8px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+
+                        // 「所有聊天」主页
+                        HorizontalLayout {
+                            alignment: center;
+                            SpaceButton {
+                                icon: "home";
+                                selected: root.selected-space-id == "";
+                                badge-count: root.unread-rooms-count;
+                                clicked => {
+                                    root.selected-space-id = "";
+                                    root.selected-space-name = "";
+                                    root.space-selected("");
+                                }
+                            }
+                        }
+
+                        for space in root.spaces: HorizontalLayout {
+                            alignment: center;
+                            SpaceButton {
+                                letter: space.avatar-letter;
+                                tint: space.avatar-color;
+                                has-image: space.has-avatar;
+                                avatar-image: space.avatar-image;
+                                selected: root.selected-space-id == space.space-id;
+                                badge-count: space.unread-count;
+                                clicked => {
+                                    root.selected-space-id = space.space-id;
+                                    root.selected-space-name = space.name;
+                                    root.space-selected(space.space-id);
+                                }
+                            }
+                        }
+
+                        // 加入 / 新增空间入口
+                        HorizontalLayout {
+                            alignment: center;
+                            SpaceButton {
+                                icon: "plus";
+                                clicked => { root.open-join-dialog(); }
+                            }
+                        }
+                    }
+                }
+
+                // 底部：主题 / 设置 / 退出
+                VerticalLayout {
+                    padding-bottom: 12px;
+                    padding-top: 8px;
+                    spacing: 4px;
+
+                    HorizontalLayout {
+                        alignment: center;
+                        AppIconButton {
+                            icon: Theme.dark-mode ? "sun" : "moon";
+                            size: 34px;
+                            icon-size: 17px;
+                            clicked => { root.toggle-theme(); }
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        AppIconButton {
+                            icon: "settings";
+                            size: 34px;
+                            icon-size: 17px;
+                            clicked => { root.open-settings-dialog(); }
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        AppIconButton {
+                            icon: "logout";
+                            size: 34px;
+                            icon-size: 17px;
+                            danger: true;
+                            clicked => { root.request-logout(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 空间栏与房间列表分割线
+        Rectangle {
+            width: 1px;
+            background: Theme.border;
+        }
+
+        // ==================== 房间列表栏 ====================
         Rectangle {
             width: Theme.sidebar-width;
             background: Theme.bg-sidebar;
@@ -289,7 +640,7 @@ export component MainView inherits Rectangle {
             VerticalLayout {
                 spacing: 0px;
 
-                // 顶栏（严格 56px 与中栏、右栏贯通对齐）
+                // 顶栏（严格 56px 与中栏贯通对齐）：当前空间名 + 新建/加入
                 Rectangle {
                     height: Theme.header-height;
                     background: Theme.bg-sidebar;
@@ -301,11 +652,15 @@ export component MainView inherits Rectangle {
 
                         Text {
                             horizontal-stretch: 1;
-                            text: "消息";
+                            text: root.selected-space-id == "" || root.selected-space-name == ""
+                                ? "所有聊天"
+                                : root.selected-space-name;
                             color: Theme.text-primary;
-                            font-size: 16px;
-                            font-weight: 600;
+                            font-size: 17px;
+                            font-weight: 700;
                             vertical-alignment: center;
+                            overflow: elide;
+                            wrap: no-wrap;
                         }
 
                         VerticalLayout {
@@ -314,6 +669,12 @@ export component MainView inherits Rectangle {
                             HorizontalLayout {
                                 spacing: 4px;
 
+                                if root.selected-space-id != "": AppIconButton {
+                                    icon: "globe";
+                                    size: 30px;
+                                    icon-size: 15px;
+                                    clicked => { root.browse-space-rooms(root.selected-space-id); }
+                                }
                                 AppIconButton {
                                     icon: "plus";
                                     size: 30px;
@@ -336,66 +697,75 @@ export component MainView inherits Rectangle {
                     background: Theme.border;
                 }
 
-                // 搜索与分类筛选区
+                // 搜索与筛选胶囊
                 VerticalLayout {
                     padding-left: 12px;
                     padding-right: 12px;
                     padding-top: 10px;
-                    padding-bottom: 10px;
+                    padding-bottom: 8px;
                     spacing: 10px;
 
-                    AppInput {
-                        text <=> root.search-query;
-                        leading-icon: "search";
-                        placeholder: "搜索房间";
-                        clearable: true;
-                        input-height: 34px;
-                        edited(text) => { root.search-changed(text); }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        AppInput {
+                            horizontal-stretch: 1;
+                            text <=> root.search-query;
+                            leading-icon: "search";
+                            placeholder: "筛选会话";
+                            clearable: true;
+                            input-height: 34px;
+                            edited(text) => { root.search-changed(text); }
+                        }
+                        AppIconButton {
+                            icon: "history";
+                            size: 34px;
+                            icon-size: 15px;
+                            clicked => { root.open-global-search(); }
+                        }
                     }
 
-                    // 三段式 Apple 分段筛选器
-                    Rectangle {
-                        height: 32px;
-                        border-radius: Theme.radius-sm;
-                        background: Theme.bg-input;
-                        border-width: 1px;
-                        border-color: Theme.border;
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 6px;
 
-                        HorizontalLayout {
-                            padding: 2px;
-                            spacing: 2px;
-
-                            FilterSegment {
-                                label: "全部";
-                                active: root.room-filter-tab == 0;
-                                clicked => {
-                                    root.room-filter-tab = 0;
-                                    root.filter-tab-changed(0);
-                                }
+                        FilterChip {
+                            label: "未读";
+                            badge-count: root.unread-rooms-count;
+                            active: root.room-filter-tab == 1;
+                            clicked => {
+                                root.room-filter-tab = root.room-filter-tab == 1 ? 0 : 1;
+                                root.filter-tab-changed(root.room-filter-tab);
                             }
-                            FilterSegment {
-                                label: "未读";
-                                badge-count: root.unread-rooms-count;
-                                active: root.room-filter-tab == 1;
-                                clicked => {
-                                    root.room-filter-tab = 1;
-                                    root.filter-tab-changed(1);
-                                }
+                        }
+                        FilterChip {
+                            label: "人员";
+                            active: root.room-filter-tab == 3;
+                            clicked => {
+                                root.room-filter-tab = root.room-filter-tab == 3 ? 0 : 3;
+                                root.filter-tab-changed(root.room-filter-tab);
                             }
-                            FilterSegment {
-                                label: "邀请";
-                                badge-count: root.invite-rooms-count;
-                                active: root.room-filter-tab == 2;
-                                clicked => {
-                                    root.room-filter-tab = 2;
-                                    root.filter-tab-changed(2);
-                                }
+                        }
+                        FilterChip {
+                            label: "房间";
+                            active: root.room-filter-tab == 4;
+                            clicked => {
+                                root.room-filter-tab = root.room-filter-tab == 4 ? 0 : 4;
+                                root.filter-tab-changed(root.room-filter-tab);
+                            }
+                        }
+                        FilterChip {
+                            label: "邀请";
+                            badge-count: root.invite-rooms-count;
+                            active: root.room-filter-tab == 2;
+                            clicked => {
+                                root.room-filter-tab = root.room-filter-tab == 2 ? 0 : 2;
+                                root.filter-tab-changed(root.room-filter-tab);
                             }
                         }
                     }
                 }
 
-                // 房间列表（虚拟化 ListView）
+                // 空状态
                 if root.rooms.length == 0: Rectangle {
                     vertical-stretch: 1;
                     VerticalLayout {
@@ -411,7 +781,9 @@ export component MainView inherits Rectangle {
                             horizontal-alignment: center;
                         }
                         Text {
-                            text: "点击右上角「+」发起会话或「#」加入房间";
+                            text: root.selected-space-id == ""
+                                ? "点击右上角「+」发起会话或「#」加入房间"
+                                : "该空间下暂无已加入的房间";
                             color: Theme.text-muted;
                             font-size: 11.5px;
                             horizontal-alignment: center;
@@ -420,130 +792,83 @@ export component MainView inherits Rectangle {
                     }
                 }
 
-                if root.rooms.length > 0: ListView {
+                // 分组房间列表：邀请 / 收藏 / 人员 / 房间
+                if root.rooms.length > 0: ScrollView {
                     vertical-stretch: 1;
-                    for room in root.rooms: RoomRow {
-                        room: room;
-                        selected: room.room-id == root.selected-room-id;
-                        clicked => { root.room-selected(room.room-id); }
-                    }
-                }
+                    horizontal-scrollbar-policy: always-off;
 
-                // 底部用户身份与全局设置栏（固定 60px，与右侧输入区视觉平衡）
-                Rectangle {
-                    height: 1px;
-                    background: Theme.border;
-                }
+                    VerticalLayout {
+                        alignment: start;
+                        padding-bottom: 8px;
 
-                Rectangle {
-                    height: 60px;
-                    background: Theme.bg-sidebar;
-
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 10px;
-                        spacing: 6px;
-
-                        // 点击用户信息卡片也可快速进入应用设置
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            height: 44px;
-                            y: (parent.height - self.height) / 2;
-                            border-radius: Theme.radius-sm;
-                            background: profile-ta.pressed
-                                ? Theme.bg-pressed
-                                : (profile-ta.has-hover ? Theme.bg-hover : transparent);
-                            animate background {
-                                duration: 160ms;
-                                easing: cubic-bezier(0.25, 0.1, 0.25, 1.0);
-                            }
-
-                            profile-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.open-settings-dialog(); }
-                            }
-
-                            HorizontalLayout {
-                                padding-left: 6px;
-                                padding-right: 6px;
-                                spacing: 10px;
-
-                                VerticalLayout {
-                                    horizontal-stretch: 0;
-                                    alignment: center;
-                                    Avatar {
-                                        size: 34px;
-                                        letter: root.current-user-letter;
-                                        bg-color: root.current-user-color;
-                                        has-image: root.current-user-has-avatar;
-                                        avatar-image: root.current-user-avatar;
-                                        show-status: true;
-                                        status-color: root.sync-status-kind == 1
-                                            ? Theme.success
-                                            : (root.sync-status-kind == 3 ? Theme.danger : Theme.warning);
-                                        status-ring-color: Theme.bg-sidebar;
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    alignment: center;
-                                    spacing: 1px;
-
-                                    Text {
-                                        text: root.current-user-name != "" ? root.current-user-name : "KomiraChat";
-                                        color: Theme.text-primary;
-                                        font-size: 13px;
-                                        font-weight: 600;
-                                        overflow: elide;
-                                        wrap: no-wrap;
-                                    }
-
-                                    Text {
-                                        text: root.sync-status-text;
-                                        color: root.sync-status-kind == 1
-                                            ? Theme.success
-                                            : (root.sync-status-kind == 3 ? Theme.danger : Theme.text-muted);
-                                        font-size: 11px;
-                                        overflow: elide;
-                                        wrap: no-wrap;
-                                    }
-                                }
+                        if root.invited-rooms.length > 0: SectionHeader {
+                            label: "邀请";
+                            count: root.invited-rooms.length;
+                            collapsed <=> root.collapse-invited;
+                        }
+                        if root.invited-rooms.length > 0 && !root.collapse-invited: VerticalLayout {
+                            for room in root.invited-rooms: RoomRow {
+                                room: room;
+                                selected: room.room-id == root.selected-room-id;
+                                clicked => { root.room-selected(room.room-id); }
                             }
                         }
 
-                        VerticalLayout {
-                            horizontal-stretch: 0;
-                            alignment: center;
-                            HorizontalLayout {
-                                spacing: 2px;
+                        if root.favourite-rooms.length > 0: SectionHeader {
+                            label: "收藏";
+                            count: root.favourite-rooms.length;
+                            collapsed <=> root.collapse-favourite;
+                        }
+                        if root.favourite-rooms.length > 0 && !root.collapse-favourite: VerticalLayout {
+                            for room in root.favourite-rooms: RoomRow {
+                                room: room;
+                                selected: room.room-id == root.selected-room-id;
+                                clicked => { root.room-selected(room.room-id); }
+                            }
+                        }
 
-                                AppIconButton {
-                                    icon: "settings";
-                                    size: 28px;
-                                    icon-size: 15px;
-                                    clicked => { root.open-settings-dialog(); }
-                                }
-                                AppIconButton {
-                                    icon: Theme.dark-mode ? "sun" : "moon";
-                                    size: 28px;
-                                    icon-size: 15px;
-                                    clicked => { root.toggle-theme(); }
-                                }
-                                AppIconButton {
-                                    icon: "logout";
-                                    size: 28px;
-                                    icon-size: 15px;
-                                    danger: true;
-                                    clicked => { root.request-logout(); }
-                                }
+                        if root.people-rooms.length > 0: SectionHeader {
+                            label: "人员";
+                            count: root.people-rooms.length;
+                            collapsed <=> root.collapse-people;
+                        }
+                        if root.people-rooms.length > 0 && !root.collapse-people: VerticalLayout {
+                            for room in root.people-rooms: RoomRow {
+                                room: room;
+                                selected: room.room-id == root.selected-room-id;
+                                clicked => { root.room-selected(room.room-id); }
+                            }
+                        }
+
+                        if root.group-rooms.length > 0: SectionHeader {
+                            label: "房间";
+                            count: root.group-rooms.length;
+                            collapsed <=> root.collapse-groups;
+                        }
+                        if root.group-rooms.length > 0 && !root.collapse-groups: VerticalLayout {
+                            for room in root.group-rooms: RoomRow {
+                                room: room;
+                                selected: room.room-id == root.selected-room-id;
+                                clicked => { root.room-selected(room.room-id); }
+                            }
+                        }
+
+                        if root.low-priority-rooms.length > 0: SectionHeader {
+                            label: "低优先级";
+                            count: root.low-priority-rooms.length;
+                            collapsed <=> root.collapse-low-priority;
+                        }
+                        if root.low-priority-rooms.length > 0 && !root.collapse-low-priority: VerticalLayout {
+                            for room in root.low-priority-rooms: RoomRow {
+                                room: room;
+                                selected: room.room-id == root.selected-room-id;
+                                clicked => { root.room-selected(room.room-id); }
                             }
                         }
                     }
                 }
             }
         }
-
         // 左分割线
         Rectangle {
             width: 1px;
@@ -678,24 +1003,11 @@ export component MainView inherits Rectangle {
 
                 HorizontalLayout {
                     alignment: center;
-                    Rectangle {
-                        width: 64px;
-                        height: 64px;
-                        border-radius: 18px;
-                        background: Theme.bg-surface;
-                        border-width: 1px;
-                        border-color: Theme.border;
-                        drop-shadow-blur: 12px;
-                        drop-shadow-offset-y: 4px;
-                        drop-shadow-color: Theme.shadow-subtle;
-
-                        AppIcon {
-                            x: (parent.width - self.width) / 2;
-                            y: (parent.height - self.height) / 2;
-                            name: "brand";
-                            size: 28px;
-                            icon-color: Theme.accent;
-                        }
+                    Image {
+                        width: 68px;
+                        height: 68px;
+                        source: @image-url("../assets/logo.png");
+                        image-fit: contain;
                     }
                 }
 
@@ -834,7 +1146,7 @@ export component MainView inherits Rectangle {
                                         spacing: 2px;
 
                                         Rectangle {
-                                            height: 24px;
+                                            horizontal-stretch: 1;
                                             border-radius: 6px;
                                             background: root.layout-mode == LayoutMode.bubble ? Theme.bg-surface : transparent;
                                             drop-shadow-blur: root.layout-mode == LayoutMode.bubble ? 4px : 0px;
@@ -872,7 +1184,7 @@ export component MainView inherits Rectangle {
                                         }
 
                                         Rectangle {
-                                            height: 24px;
+                                            horizontal-stretch: 1;
                                             border-radius: 6px;
                                             background: root.layout-mode == LayoutMode.compact ? Theme.bg-surface : transparent;
                                             drop-shadow-blur: root.layout-mode == LayoutMode.compact ? 4px : 0px;
@@ -912,11 +1224,55 @@ export component MainView inherits Rectangle {
                                 }
 
                                 AppIconButton {
+                                    icon: "star";
+                                    size: 30px;
+                                    icon-size: 15px;
+                                    active: root.active-room-favourite;
+                                    clicked => { root.toggle-room-favourite(root.selected-room-id); }
+                                }
+                                AppIconButton {
+                                    icon: root.active-room-notification-mode == 2 ? "bell-off" : "bell";
+                                    size: 30px;
+                                    icon-size: 15px;
+                                    active: root.active-room-notification-mode == 2;
+                                    clicked => {
+                                        root.set-room-notification-mode(
+                                            root.selected-room-id,
+                                            root.active-room-notification-mode == 2 ? 0 : 2
+                                        );
+                                    }
+                                }
+                                AppIconButton {
+                                    icon: "pin";
+                                    size: 30px;
+                                    icon-size: 15px;
+                                    clicked => { root.open-pinned-messages(); }
+                                }
+                                AppIconButton {
+                                    icon: "thread";
+                                    size: 30px;
+                                    icon-size: 15px;
+                                    clicked => { root.open-room-threads(); }
+                                }
+                                AppIconButton {
+                                    icon: "phone";
+                                    size: 30px;
+                                    icon-size: 15px;
+                                    active: root.active-room-has-call;
+                                    clicked => { root.open-room-call(); }
+                                }
+                                AppIconButton {
                                     icon: "info";
                                     size: 30px;
                                     icon-size: 16px;
                                     active: root.show-room-info;
-                                    clicked => { root.show-room-info = !root.show-room-info; }
+                                    clicked => {
+                                        root.show-room-info = !root.show-room-info;
+                                        if root.show-room-info {
+                                            root.edit-room-name-draft = root.active-room-name;
+                                            root.edit-room-topic-draft = root.active-room-topic;
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -926,6 +1282,36 @@ export component MainView inherits Rectangle {
                 Rectangle {
                     height: 1px;
                     background: Theme.border;
+                }
+
+                // 历史消息上下文聚焦横幅
+                if root.focused-event-mode: Rectangle {
+                    height: 36px;
+                    background: Theme.warning-soft;
+
+                    HorizontalLayout {
+                        padding-left: 20px;
+                        padding-right: 12px;
+                        spacing: 10px;
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: "当前正在查看历史定位消息上下文。";
+                            color: Theme.text-primary;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 0;
+                            alignment: center;
+                            AppButton {
+                                label: "返回最新消息";
+                                variant: "primary";
+                                btn-height: 26px;
+                                clicked => { root.return-to-live-timeline(); }
+                            }
+                        }
+                    }
                 }
 
                 // 全局轻提示横幅
@@ -1072,6 +1458,18 @@ export component MainView inherits Rectangle {
                                 reply-clicked(event-id, sender, preview) => {
                                     root.set-reply(event-id, sender, preview);
                                 }
+                                thread-clicked(event-id) => {
+                                    root.open-thread(event-id);
+                                }
+                                pin-clicked(event-id) => {
+                                    root.toggle-pin-message(event-id);
+                                }
+                                history-clicked(event-id) => {
+                                    root.open-edit-history(event-id);
+                                }
+                                permalink-clicked(event-id) => {
+                                    root.copy-event-permalink(event-id);
+                                }
                                 edit-clicked(event-id, body) => {
                                     root.start-edit(event-id, body);
                                 }
@@ -1086,6 +1484,27 @@ export component MainView inherits Rectangle {
                                 }
                                 image-clicked(img, cap) => {
                                     root.preview-image(img, cap);
+                                }
+                                download-clicked(event-id) => {
+                                    root.download-attachment(event-id);
+                                }
+                                vote-poll-clicked(event-id, ans-id) => {
+                                    root.vote-poll(event-id, ans-id);
+                                }
+                                end-poll-clicked(event-id) => {
+                                    root.end-poll(event-id);
+                                }
+                                retry-send-clicked(txn-id, ev-id) => {
+                                    root.retry-send-message(txn-id, ev-id);
+                                }
+                                abort-send-clicked(txn-id, ev-id) => {
+                                    root.abort-send-message(txn-id, ev-id);
+                                }
+                                retry-decryption-clicked(session-id) => {
+                                    root.retry-decryption(session-id);
+                                }
+                                jump-reply-clicked(target-event-id) => {
+                                    root.jump-to-event(root.selected-room-id, target-event-id);
                                 }
                                 open-recovery-clicked => {
                                     root.open-recovery-dialog();
@@ -1220,12 +1639,36 @@ export component MainView inherits Rectangle {
                                 VerticalLayout {
                                     horizontal-stretch: 0;
                                     alignment: center;
-                                    AppIconButton {
-                                        icon: "paperclip";
-                                        size: 32px;
-                                        icon-size: 17px;
-                                        disabled: root.editing-event-id != "";
-                                        clicked => { root.open-attachment-dialog(); }
+                                    HorizontalLayout {
+                                        spacing: 2px;
+                                        AppIconButton {
+                                            icon: "paperclip";
+                                            size: 30px;
+                                            icon-size: 16px;
+                                            disabled: root.editing-event-id != "";
+                                            clicked => { root.open-attachment-dialog(); }
+                                        }
+                                        AppIconButton {
+                                            icon: "smile";
+                                            size: 30px;
+                                            icon-size: 16px;
+                                            disabled: root.editing-event-id != "";
+                                            clicked => { root.open-sticker-picker(); }
+                                        }
+                                        AppIconButton {
+                                            icon: "poll";
+                                            size: 30px;
+                                            icon-size: 15px;
+                                            disabled: root.editing-event-id != "";
+                                            clicked => { root.open-poll-dialog(); }
+                                        }
+                                        AppIconButton {
+                                            icon: "map-pin";
+                                            size: 30px;
+                                            icon-size: 15px;
+                                            disabled: root.editing-event-id != "";
+                                            clicked => { root.open-location-dialog(); }
+                                        }
                                     }
                                 }
 
@@ -1497,6 +1940,216 @@ export component MainView inherits Rectangle {
                             }
                         }
 
+                        // 快捷房间操作（收藏 / 低优先级 / 标记未读 / 复制链接）
+                        if !root.active-room-invited: VerticalLayout {
+                            spacing: 8px;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                AppButton {
+                                    horizontal-stretch: 1;
+                                    label: root.active-room-favourite ? "已收藏" : "收藏";
+                                    icon: "star";
+                                    variant: root.active-room-favourite ? "primary" : "secondary";
+                                    btn-height: 28px;
+                                    clicked => { root.toggle-room-favourite(root.selected-room-id); }
+                                }
+                                AppButton {
+                                    horizontal-stretch: 1;
+                                    label: root.active-room-low-priority ? "取消低优" : "低优先级";
+                                    variant: root.active-room-low-priority ? "primary" : "secondary";
+                                    btn-height: 28px;
+                                    clicked => { root.toggle-room-low-priority(root.selected-room-id); }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                AppButton {
+                                    horizontal-stretch: 1;
+                                    label: root.active-room-marked-unread ? "清除未读" : "标为未读";
+                                    variant: "secondary";
+                                    btn-height: 28px;
+                                    clicked => { root.toggle-room-marked-unread(root.selected-room-id); }
+                                }
+                                AppButton {
+                                    horizontal-stretch: 1;
+                                    label: "复制链接";
+                                    icon: "link";
+                                    variant: "secondary";
+                                    btn-height: 28px;
+                                    clicked => { root.copy-room-permalink(root.selected-room-id); }
+                                }
+                            }
+                        }
+
+                        // 房间通知模式（全部 / 仅提及 / 静音）
+                        if !root.active-room-invited: VerticalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: "通知提醒";
+                                color: Theme.text-secondary;
+                                font-size: 11.5px;
+                                font-weight: 600;
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                AppButton {
+                                    horizontal-stretch: 1;
+                                    label: "全部";
+                                    variant: root.active-room-notification-mode == 0 ? "primary" : "secondary";
+                                    btn-height: 28px;
+                                    clicked => { root.set-room-notification-mode(root.selected-room-id, 0); }
+                                }
+                                AppButton {
+                                    horizontal-stretch: 1;
+                                    label: "仅提及";
+                                    variant: root.active-room-notification-mode == 1 ? "primary" : "secondary";
+                                    btn-height: 28px;
+                                    clicked => { root.set-room-notification-mode(root.selected-room-id, 1); }
+                                }
+                                AppButton {
+                                    horizontal-stretch: 1;
+                                    label: "静音";
+                                    variant: root.active-room-notification-mode == 2 ? "primary" : "secondary";
+                                    btn-height: 28px;
+                                    clicked => { root.set-room-notification-mode(root.selected-room-id, 2); }
+                                }
+                            }
+                        }
+
+                        // 房间资料与隐私编辑
+                        if !root.active-room-invited: VerticalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "房间资料与权限";
+                                color: Theme.text-secondary;
+                                font-size: 11.5px;
+                                font-weight: 600;
+                            }
+                            AppInput {
+                                text <=> root.edit-room-name-draft;
+                                placeholder: "修改房间名称";
+                                input-height: 32px;
+                            }
+                            AppInput {
+                                text <=> root.edit-room-topic-draft;
+                                placeholder: "修改房间话题简介";
+                                input-height: 32px;
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                AppButton {
+                                    horizontal-stretch: 1;
+                                    label: "保存资料";
+                                    variant: "secondary";
+                                    btn-height: 28px;
+                                    clicked => {
+                                        root.update-room-profile(
+                                            root.selected-room-id,
+                                            root.edit-room-name-draft,
+                                            root.edit-room-topic-draft
+                                        );
+                                    }
+                                }
+                                AppButton {
+                                    horizontal-stretch: 1;
+                                    label: "更换头像";
+                                    icon: "camera";
+                                    variant: "secondary";
+                                    btn-height: 28px;
+                                    clicked => { root.upload-room-avatar(root.selected-room-id); }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                AppButton {
+                                    horizontal-stretch: 1;
+                                    label: "仅邀请";
+                                    variant: root.edit-room-join-rule == 0 ? "primary" : "ghost";
+                                    btn-height: 26px;
+                                    clicked => {
+                                        root.edit-room-join-rule = 0;
+                                        root.update-room-privacy(root.selected-room-id, 0, root.edit-room-history-vis);
+                                    }
+                                }
+                                AppButton {
+                                    horizontal-stretch: 1;
+                                    label: "公开";
+                                    variant: root.edit-room-join-rule == 1 ? "primary" : "ghost";
+                                    btn-height: 26px;
+                                    clicked => {
+                                        root.edit-room-join-rule = 1;
+                                        root.update-room-privacy(root.selected-room-id, 1, root.edit-room-history-vis);
+                                    }
+                                }
+                                AppButton {
+                                    horizontal-stretch: 1;
+                                    label: "申请加入";
+                                    variant: root.edit-room-join-rule == 2 ? "primary" : "ghost";
+                                    btn-height: 26px;
+                                    clicked => {
+                                        root.edit-room-join-rule = 2;
+                                        root.update-room-privacy(root.selected-room-id, 2, root.edit-room-history-vis);
+                                    }
+                                }
+                            }
+                        }
+
+                        // 入群申请审批列表（Knock Requests）
+                        if root.knock-requests.length > 0: VerticalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: "入群申请（\{root.knock-requests.length}）";
+                                color: Theme.warning;
+                                font-size: 12px;
+                                font-weight: 600;
+                            }
+                            for kr in root.knock-requests: Rectangle {
+                                border-radius: Theme.radius-sm;
+                                background: Theme.bg-surface-elevated;
+                                height: kr-box.preferred-height;
+                                kr-box := VerticalLayout {
+                                    padding: 8px;
+                                    spacing: 6px;
+                                    Text {
+                                        text: kr.display-name + " (" + kr.user-id + ")";
+                                        color: Theme.text-primary;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+                                    if kr.reason != "": Text {
+                                        text: "理由：" + kr.reason;
+                                        color: Theme.text-secondary;
+                                        font-size: 11px;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        AppButton {
+                                            horizontal-stretch: 1;
+                                            label: "批准";
+                                            variant: "primary";
+                                            btn-height: 24px;
+                                            clicked => { root.accept-knock(kr.user-id); }
+                                        }
+                                        AppButton {
+                                            horizontal-stretch: 1;
+                                            label: "拒绝";
+                                            variant: "secondary";
+                                            btn-height: 24px;
+                                            clicked => { root.decline-knock(kr.user-id, false); }
+                                        }
+                                        AppButton {
+                                            label: "封禁";
+                                            variant: "danger";
+                                            btn-height: 24px;
+                                            clicked => { root.decline-knock(kr.user-id, true); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // 房间话题
                         if root.active-room-topic != "": VerticalLayout {
                             spacing: 6px;
@@ -1561,6 +2214,16 @@ export component MainView inherits Rectangle {
                             for member in root.room-members: MemberRow {
                                 member: member;
                                 verify-clicked(uid) => { root.start-user-verification(uid); }
+                                promote-clicked(uid, lvl) => { root.set-member-role(uid, lvl); }
+                                kick-clicked(uid) => { root.kick-member(uid); }
+                                ban-clicked(uid) => { root.ban-member(uid); }
+                                toggle-ignore-clicked(uid, ignored) => {
+                                    if ignored {
+                                        root.unignore-user(uid);
+                                    } else {
+                                        root.ignore-user(uid);
+                                    }
+                                }
                             }
                         }
                     }

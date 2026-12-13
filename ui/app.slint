@@ -1,16 +1,28 @@
 import { Theme } from "styles/theme.slint";
 import {
     DeviceItemData,
+    DirectoryRoomItemData,
+    EditRevisionItemData,
+    KnockRequestItemData,
     LayoutMode,
     MemberItemData,
     MessageItemData,
+    PinnedMessageItemData,
+    PollOptionItemData,
     ReactionItemData,
     RoomItemData,
     SasEmojiItemData,
+    SearchResultItemData,
+    SpaceChildRoomItemData,
+    SpaceItemData,
+    StickerItemData,
+    ThreadSummaryItemData,
+    UserSearchItemData,
 } from "types.slint";
 import { LoginView } from "views/login_view.slint";
 import { MainView } from "views/main_view.slint";
 import { SettingsDialog } from "views/settings_dialog.slint";
+import { AppTray } from "tray.slint";
 import {
     ConfirmDialog,
     CreateRoomDialog,
@@ -21,21 +33,47 @@ import {
     RecoveryKeyDialog,
     SendAttachmentDialog,
 } from "views/dialogs.slint";
+import {
+    CreatePollDialog,
+    DeviceManageDialog,
+    EditHistoryDialog,
+    GlobalSearchDialog,
+    KeyTransferDialog,
+    PinnedMessagesDialog,
+    QrLoginDialog,
+    SendLocationDialog,
+    SpaceBrowseDialog,
+    StickerPickerDialog,
+    ThreadsDialog,
+} from "views/feature_dialogs.slint";
 
 export {
+    AppTray,
     Theme,
     LayoutMode,
     RoomItemData,
     MessageItemData,
     ReactionItemData,
+    PollOptionItemData,
     MemberItemData,
     SasEmojiItemData,
+    SpaceItemData,
+    SpaceChildRoomItemData,
+    SearchResultItemData,
+    DirectoryRoomItemData,
+    UserSearchItemData,
+    PinnedMessageItemData,
+    ThreadSummaryItemData,
+    KnockRequestItemData,
+    EditRevisionItemData,
+    StickerItemData,
     DeviceItemData,
 }
 
 export component AppWindow inherits Window {
-    in-out property <string> app-version: "0.1.0";
+    in-out property <string> app-version: "0.1.1";
     title: "KomiraChat";
+    icon: @image-url("assets/logo.png");
     preferred-width: 1240px;
     preferred-height: 800px;
     min-width: 860px;
@@ -49,6 +87,16 @@ export component AppWindow inherits Window {
     in-out property <string> login-error: "";
     in-out property <string> login-homeserver: "";
     in-out property <string> login-username: "";
+
+    // 扫码登录弹窗状态
+    in-out property <bool> show-qr-login-dialog: false;
+    in-out property <bool> qr-login-busy: false;
+    in-out property <string> qr-login-status: "";
+    in-out property <string> qr-login-check-code: "";
+    in-out property <bool> qr-login-needs-check-code: false;
+    in-out property <string> qr-login-error: "";
+    in-out property <bool> qr-login-has-image: false;
+    in-out property <image> qr-login-image;
 
     // 当前用户与同步状态
     in-out property <string> current-user-id: "";
@@ -67,6 +115,14 @@ export component AppWindow inherits Window {
     in-out property <int> room-filter-tab: 0;
     in-out property <int> unread-rooms-count: 0;
     in-out property <int> invite-rooms-count: 0;
+    in-out property <[SpaceItemData]> spaces: [];
+    in-out property <string> selected-space-id: "";
+    in-out property <string> selected-space-name: "";
+    in-out property <[RoomItemData]> invited-rooms: [];
+    in-out property <[RoomItemData]> favourite-rooms: [];
+    in-out property <[RoomItemData]> people-rooms: [];
+    in-out property <[RoomItemData]> group-rooms: [];
+    in-out property <[RoomItemData]> low-priority-rooms: [];
 
     // 当前房间详情
     in-out property <bool> has-selected-room: false;
@@ -79,9 +135,16 @@ export component AppWindow inherits Window {
     in-out property <image> active-room-avatar;
     in-out property <bool> active-room-encrypted: false;
     in-out property <bool> active-room-invited: false;
+    in-out property <bool> active-room-favourite: false;
+    in-out property <bool> active-room-low-priority: false;
+    in-out property <bool> active-room-marked-unread: false;
+    in-out property <int> active-room-notification-mode: 0;
+    in-out property <bool> active-room-has-call: false;
     in-out property <int> active-room-member-count: 0;
     in-out property <[MemberItemData]> room-members: [];
+    in-out property <[KnockRequestItemData]> knock-requests: [];
     in-out property <string> typing-text: "";
+    in-out property <bool> focused-event-mode: false;
 
     // 时间线、输入、回复与编辑状态
     in-out property <[MessageItemData]> messages: [];
@@ -109,11 +172,30 @@ export component AppWindow inherits Window {
     in-out property <bool> pref-auto-load-images: true;
     in-out property <int> pref-history-page-size: 30;
     in-out property <bool> pref-default-encrypted-rooms: true;
+    in-out property <bool> pref-close-to-tray: true;
+    in-out property <bool> pref-launch-at-login: false;
+    in-out property <bool> pref-silent-start: false;
+    in-out property <bool> pref-desktop-notifications: true;
+    in-out property <string> pref-proxy-url: "";
+    in-out property <bool> pref-strict-e2ee: false;
+    in-out property <bool> pref-enable-threads: true;
+    in-out property <bool> pref-auto-back-pagination: true;
+    in-out property <int> pref-media-cache-max-mb: 256;
+    in-out property <int> pref-media-cache-expiry-days: 30;
 
     // 弹窗状态
     in-out property <bool> show-join-dialog: false;
     in-out property <bool> join-dialog-busy: false;
     in-out property <string> join-dialog-error: "";
+    in-out property <bool> room-preview-ready: false;
+    in-out property <string> room-preview-name: "";
+    in-out property <string> room-preview-topic: "";
+    in-out property <int> room-preview-members: 0;
+    in-out property <string> room-preview-join-rule: "";
+    in-out property <bool> room-preview-can-knock: false;
+    in-out property <bool> directory-loading: false;
+    in-out property <[DirectoryRoomItemData]> directory-rooms: [];
+    in-out property <[UserSearchItemData]> user-search-results: [];
 
     in-out property <bool> show-create-dialog: false;
     in-out property <bool> create-dialog-busy: false;
@@ -129,6 +211,48 @@ export component AppWindow inherits Window {
     in-out property <string> attachment-dialog-error: "";
     in-out property <string> attachment-dialog-path: "";
 
+    // 新增高级功能弹窗状态
+    in-out property <bool> show-global-search-dialog: false;
+    in-out property <bool> global-search-loading: false;
+    in-out property <bool> global-search-end-reached: true;
+    in-out property <string> global-search-error: "";
+    in-out property <[SearchResultItemData]> global-search-results: [];
+
+    in-out property <bool> show-pinned-dialog: false;
+    in-out property <bool> pinned-loading: false;
+    in-out property <[PinnedMessageItemData]> pinned-messages: [];
+
+    in-out property <bool> show-thread-dialog: false;
+    in-out property <bool> threads-loading: false;
+    in-out property <[ThreadSummaryItemData]> room-threads: [];
+    in-out property <string> active-thread-root-id: "";
+    in-out property <bool> active-thread-subscribed: false;
+    in-out property <[MessageItemData]> thread-messages: [];
+
+    in-out property <bool> show-edit-history-dialog: false;
+    in-out property <[EditRevisionItemData]> edit-history-items: [];
+
+    in-out property <bool> show-poll-dialog: false;
+    in-out property <bool> show-location-dialog: false;
+
+    in-out property <bool> show-space-browse-dialog: false;
+    in-out property <string> space-browse-id: "";
+    in-out property <string> space-browse-name: "";
+    in-out property <bool> space-browse-loading: false;
+    in-out property <[SpaceChildRoomItemData]> space-child-rooms: [];
+
+    in-out property <bool> show-sticker-dialog: false;
+    in-out property <[string]> recent-emojis: ["👍", "❤️", "😂", "🎉", "😮", "🙏", "🔥", "👀"];
+    in-out property <[StickerItemData]> room-stickers: [];
+
+    in-out property <bool> show-device-manage-dialog: false;
+    in-out property <string> manage-device-id: "";
+    in-out property <string> manage-device-name: "";
+    in-out property <bool> manage-device-is-current: false;
+
+    in-out property <bool> show-key-transfer-dialog: false;
+
+    // 设置弹窗状态
     in-out property <bool> show-settings-dialog: false;
     in-out property <int> settings-active-tab: 0;
     in-out property <string> settings-display-name-draft: "";
@@ -147,9 +271,12 @@ export component AppWindow inherits Window {
     in-out property <string> settings-store-protection-label: "";
     in-out property <bool> settings-store-protection-ok: false;
     in-out property <[DeviceItemData]> settings-own-devices: [];
+    in-out property <[string]> settings-ignored-users: [];
+    in-out property <[string]> settings-notification-keywords: [];
     in-out property <string> settings-config-path: "";
     in-out property <string> settings-data-path: "";
     in-out property <string> settings-store-size: "";
+    in-out property <string> settings-store-breakdown: "";
     in-out property <string> settings-media-cache: "";
 
     in-out property <bool> show-recovery-dialog: false;
@@ -158,7 +285,7 @@ export component AppWindow inherits Window {
     in-out property <bool> recovery-dialog-error: false;
     in-out property <string> recovery-generated-key: "";
 
-    // 设备与用户交互验证状态
+    // 设备与用户交互验证状态（SAS + QR）
     in-out property <bool> current-device-unverified: false;
     in-out property <bool> verification-active: false;
     in-out property <bool> show-verification-dialog: false;
@@ -173,6 +300,9 @@ export component AppWindow inherits Window {
     in-out property <bool> verification-busy: false;
     in-out property <[SasEmojiItemData]> verification-emojis: [];
     in-out property <string> verification-decimals: "";
+    in-out property <bool> verification-has-qr: false;
+    in-out property <image> verification-qr-image;
+    in-out property <bool> verification-qr-scanned: false;
 
     // 危险操作二次确认弹窗状态（"" | "leave-room" | "logout"）
     in-out property <string> confirm-action: "";
@@ -185,10 +315,20 @@ export component AppWindow inherits Window {
 
     // 回调（桥接到 Rust 后端）
     callback login-submitted(string, string, string);
+    callback login-sso-requested(string);
+    callback login-oauth-requested(string);
+    callback login-qr-requested(string);
+    callback submit-qr-login-check-code(string);
+    callback cancel-qr-login();
     callback logout-requested();
     callback room-selected(string);
+    callback jump-to-event(string, string);
+    callback return-to-live-timeline();
     callback search-changed(string);
     callback filter-tab-changed(int);
+    callback space-selected(string);
+    callback browse-space-rooms(string);
+    callback leave-space(string);
     callback send-message(string);
     callback draft-edited(string);
     callback load-more-history();
@@ -196,6 +336,49 @@ export component AppWindow inherits Window {
     callback toggle-reaction(string, string);
     callback redact-message(string);
     callback copy-message(string);
+    callback copy-room-permalink(string);
+    callback copy-event-permalink(string);
+    callback toggle-pin-message(string);
+    callback load-pinned-messages();
+    callback load-edit-history(string);
+    callback create-poll-submitted(string, string, string, string, string, bool);
+    callback vote-poll(string, string);
+    callback end-poll(string);
+    callback send-location-submitted(string, string, string);
+    callback open-room-call();
+    callback load-room-stickers();
+    callback send-sticker(string, string);
+    callback load-room-threads();
+    callback open-thread(string);
+    callback close-thread();
+    callback send-thread-reply(string);
+    callback toggle-thread-subscription(string, bool);
+    callback download-attachment(string);
+    callback retry-send-message(string, string);
+    callback abort-send-message(string, string);
+    callback retry-decryption(string);
+    callback toggle-room-favourite(string);
+    callback toggle-room-low-priority(string);
+    callback toggle-room-marked-unread(string);
+    callback set-room-notification-mode(string, int);
+    callback update-room-profile(string, string, string);
+    callback upload-room-avatar(string);
+    callback update-room-privacy(string, int, int);
+    callback kick-member(string);
+    callback ban-member(string);
+    callback set-member-role(string, int);
+    callback ignore-user(string);
+    callback unignore-user(string);
+    callback accept-knock(string);
+    callback decline-knock(string, bool);
+    callback global-search-submitted(string);
+    callback global-search-load-more();
+    callback search-public-rooms(string);
+    callback search-users(string);
+    callback preview-room(string);
+    callback knock-room(string, string);
+    callback add-notification-keyword(string);
+    callback remove-notification-keyword(string);
     callback accept-invite(string);
     callback reject-invite(string);
     callback leave-room(string);
@@ -207,11 +390,20 @@ export component AppWindow inherits Window {
     callback browse-attachment-file();
     callback recovery-key-submitted(string);
     callback enable-recovery-requested();
+    callback reset-recovery-key-requested();
+    callback disable-recovery-requested();
+    callback fix-backup-requested(string);
+    callback export-room-keys-requested(string);
+    callback import-room-keys-requested(string);
+    callback rename-device-requested(string, string);
+    callback delete-device-requested(string, string);
     callback start-self-verification();
     callback start-device-verification(string);
     callback start-user-verification(string);
     callback accept-verification();
     callback start-sas-verification();
+    callback start-qr-verification();
+    callback confirm-qr-verification();
     callback confirm-verification();
     callback mismatch-verification();
     callback cancel-verification();
@@ -230,6 +422,16 @@ export component AppWindow inherits Window {
     callback auto-load-images-changed(bool);
     callback history-page-size-changed(int);
     callback default-encrypted-rooms-changed(bool);
+    callback close-to-tray-changed(bool);
+    callback launch-at-login-changed(bool);
+    callback silent-start-changed(bool);
+    callback desktop-notifications-changed(bool);
+    callback proxy-url-saved(string);
+    callback strict-e2ee-changed(bool);
+    callback enable-threads-changed(bool);
+    callback auto-back-pagination-changed(bool);
+    callback media-cache-max-mb-changed(int);
+    callback media-cache-expiry-days-changed(int);
     callback refresh-settings-info();
     callback save-display-name(string);
     callback upload-avatar();
@@ -237,7 +439,6 @@ export component AppWindow inherits Window {
     callback clear-media-cache();
     callback reset-preferences();
 
-    // 供 Rust 后端调用的滚动到底部指令
     public function scroll-to-bottom() {
         main-view.scroll-to-bottom();
     }
@@ -257,6 +458,15 @@ export component AppWindow inherits Window {
         error-message: root.login-error;
         login-submitted(hs, user, pass) => {
             root.login-submitted(hs, user, pass);
+        }
+        login-sso-clicked(hs) => {
+            root.login-sso-requested(hs);
+        }
+        login-oauth-clicked(hs) => {
+            root.login-oauth-requested(hs);
+        }
+        login-qr-clicked(hs) => {
+            root.login-qr-requested(hs);
         }
         toggle-theme => {
             Theme.dark-mode = !Theme.dark-mode;
@@ -282,6 +492,14 @@ export component AppWindow inherits Window {
         room-filter-tab <=> root.room-filter-tab;
         unread-rooms-count: root.unread-rooms-count;
         invite-rooms-count: root.invite-rooms-count;
+        spaces: root.spaces;
+        selected-space-id <=> root.selected-space-id;
+        selected-space-name <=> root.selected-space-name;
+        invited-rooms: root.invited-rooms;
+        favourite-rooms: root.favourite-rooms;
+        people-rooms: root.people-rooms;
+        group-rooms: root.group-rooms;
+        low-priority-rooms: root.low-priority-rooms;
         has-selected-room: root.has-selected-room;
         active-room-name: root.active-room-name;
         active-room-topic: root.active-room-topic;
@@ -292,9 +510,16 @@ export component AppWindow inherits Window {
         active-room-avatar: root.active-room-avatar;
         active-room-encrypted: root.active-room-encrypted;
         active-room-invited: root.active-room-invited;
+        active-room-favourite: root.active-room-favourite;
+        active-room-low-priority: root.active-room-low-priority;
+        active-room-marked-unread: root.active-room-marked-unread;
+        active-room-notification-mode: root.active-room-notification-mode;
+        active-room-has-call: root.active-room-has-call;
         active-room-member-count: root.active-room-member-count;
         room-members: root.room-members;
+        knock-requests: root.knock-requests;
         typing-text: root.typing-text;
+        focused-event-mode: root.focused-event-mode;
         messages: root.messages;
         loading-history: root.loading-history;
         hit-timeline-start: root.hit-timeline-start;
@@ -321,6 +546,14 @@ export component AppWindow inherits Window {
         }
         search-changed(q) => { root.search-changed(q); }
         filter-tab-changed(t) => { root.filter-tab-changed(t); }
+        space-selected(id) => { root.space-selected(id); }
+        browse-space-rooms(id) => { root.browse-space-rooms(id); }
+        open-global-search => {
+            root.global-search-error = "";
+            root.show-global-search-dialog = true;
+        }
+        return-to-live-timeline => { root.return-to-live-timeline(); }
+        jump-to-event(rid, eid) => { root.jump-to-event(rid, eid); }
         send-message(text) => { root.send-message(text); }
         draft-edited(text) => { root.draft-edited(text); }
         load-more-history => { root.load-more-history(); }
@@ -353,6 +586,43 @@ export component AppWindow inherits Window {
         toggle-reaction(id, emoji) => { root.toggle-reaction(id, emoji); }
         redact-message(id) => { root.redact-message(id); }
         copy-message(text) => { root.copy-message(text); }
+        copy-room-permalink(rid) => { root.copy-room-permalink(rid); }
+        copy-event-permalink(eid) => { root.copy-event-permalink(eid); }
+        toggle-pin-message(eid) => { root.toggle-pin-message(eid); }
+        open-pinned-messages => { root.load-pinned-messages(); }
+        open-edit-history(eid) => { root.load-edit-history(eid); }
+        open-room-threads => {
+            root.active-thread-root-id = "";
+            root.load-room-threads();
+        }
+        open-thread(eid) => { root.open-thread(eid); }
+        open-poll-dialog => { root.show-poll-dialog = true; }
+        vote-poll(eid, ans) => { root.vote-poll(eid, ans); }
+        end-poll(eid) => { root.end-poll(eid); }
+        open-location-dialog => { root.show-location-dialog = true; }
+        open-room-call => { root.open-room-call(); }
+        open-sticker-picker => {
+            root.show-sticker-dialog = true;
+            root.load-room-stickers();
+        }
+        download-attachment(eid) => { root.download-attachment(eid); }
+        retry-send-message(txn, eid) => { root.retry-send-message(txn, eid); }
+        abort-send-message(txn, eid) => { root.abort-send-message(txn, eid); }
+        retry-decryption(sid) => { root.retry-decryption(sid); }
+        toggle-room-favourite(rid) => { root.toggle-room-favourite(rid); }
+        toggle-room-low-priority(rid) => { root.toggle-room-low-priority(rid); }
+        toggle-room-marked-unread(rid) => { root.toggle-room-marked-unread(rid); }
+        set-room-notification-mode(rid, m) => { root.set-room-notification-mode(rid, m); }
+        update-room-profile(rid, n, t) => { root.update-room-profile(rid, n, t); }
+        upload-room-avatar(rid) => { root.upload-room-avatar(rid); }
+        update-room-privacy(rid, jr, hv) => { root.update-room-privacy(rid, jr, hv); }
+        kick-member(uid) => { root.kick-member(uid); }
+        ban-member(uid) => { root.ban-member(uid); }
+        set-member-role(uid, pl) => { root.set-member-role(uid, pl); }
+        ignore-user(uid) => { root.ignore-user(uid); }
+        unignore-user(uid) => { root.unignore-user(uid); }
+        accept-knock(uid) => { root.accept-knock(uid); }
+        decline-knock(uid, ban) => { root.decline-knock(uid, ban); }
         preview-image(img, cap) => {
             root.preview-image-source = img;
             root.preview-image-caption = cap;
@@ -366,6 +636,7 @@ export component AppWindow inherits Window {
         }
         open-join-dialog => {
             root.join-dialog-error = "";
+            root.room-preview-ready = false;
             root.show-join-dialog = true;
         }
         open-create-dialog => {
@@ -417,9 +688,20 @@ export component AppWindow inherits Window {
         width: 100%;
         height: 100%;
         busy: root.join-dialog-busy;
+        directory-loading: root.directory-loading;
         status-message: root.join-dialog-error;
+        preview-ready: root.room-preview-ready;
+        preview-name: root.room-preview-name;
+        preview-topic: root.room-preview-topic;
+        preview-members: root.room-preview-members;
+        preview-join-rule: root.room-preview-join-rule;
+        preview-can-knock: root.room-preview-can-knock;
+        directory-rooms: root.directory-rooms;
         close => { root.show-join-dialog = false; }
         submit(addr) => { root.join-room-submitted(addr); }
+        preview(addr) => { root.preview-room(addr); }
+        knock(addr, reason) => { root.knock-room(addr, reason); }
+        search-directory(q) => { root.search-public-rooms(q); }
     }
 
     if root.show-create-dialog: CreateRoomDialog {
@@ -428,9 +710,11 @@ export component AppWindow inherits Window {
         encrypted <=> root.create-dialog-encrypted;
         busy: root.create-dialog-busy;
         status-message: root.create-dialog-error;
+        user-suggestions: root.user-search-results;
         close => { root.show-create-dialog = false; }
         submit-room(name, topic, enc) => { root.create-room-submitted(name, topic, enc); }
         submit-direct(uid, enc) => { root.create-direct-submitted(uid, enc); }
+        search-users(q) => { root.search-users(q); }
     }
 
     if root.show-invite-dialog: InviteMemberDialog {
@@ -439,8 +723,10 @@ export component AppWindow inherits Window {
         room-name: root.active-room-name;
         busy: root.invite-dialog-busy;
         status-message: root.invite-dialog-error;
+        user-suggestions: root.user-search-results;
         close => { root.show-invite-dialog = false; }
         submit(uid) => { root.invite-user-submitted(root.selected-room-id, uid); }
+        search-users(q) => { root.search-users(q); }
     }
 
     if root.show-attachment-dialog: SendAttachmentDialog {
@@ -452,6 +738,118 @@ export component AppWindow inherits Window {
         close => { root.show-attachment-dialog = false; }
         browse => { root.browse-attachment-file(); }
         submit(path, cap) => { root.send-attachment-submitted(path, cap); }
+    }
+
+    if root.show-global-search-dialog: GlobalSearchDialog {
+        width: 100%;
+        height: 100%;
+        loading: root.global-search-loading;
+        end-reached: root.global-search-end-reached;
+        error-message: root.global-search-error;
+        results: root.global-search-results;
+        close => { root.show-global-search-dialog = false; }
+        search(q) => { root.global-search-submitted(q); }
+        load-more => { root.global-search-load-more(); }
+        jump-to(rid, eid) => { root.jump-to-event(rid, eid); }
+    }
+
+    if root.show-pinned-dialog: PinnedMessagesDialog {
+        width: 100%;
+        height: 100%;
+        loading: root.pinned-loading;
+        items: root.pinned-messages;
+        room-id: root.selected-room-id;
+        close => { root.show-pinned-dialog = false; }
+        jump-to(rid, eid) => { root.jump-to-event(rid, eid); }
+        unpin(eid) => {
+            root.toggle-pin-message(eid);
+            root.show-pinned-dialog = false;
+        }
+    }
+
+    if root.show-thread-dialog: ThreadsDialog {
+        width: 100%;
+        height: 100%;
+        loading: root.threads-loading;
+        threads: root.room-threads;
+        active-thread-root-id <=> root.active-thread-root-id;
+        active-thread-subscribed: root.active-thread-subscribed;
+        thread-messages: root.thread-messages;
+        close => {
+            root.show-thread-dialog = false;
+            root.close-thread();
+        }
+        open-thread(eid) => { root.open-thread(eid); }
+        back-to-list => {
+            root.close-thread();
+            root.load-room-threads();
+        }
+        send-reply(text) => { root.send-thread-reply(text); }
+        toggle-subscribe(eid, sub) => {
+            root.active-thread-subscribed = sub;
+            root.toggle-thread-subscription(eid, sub);
+        }
+    }
+
+    if root.show-edit-history-dialog: EditHistoryDialog {
+        width: 100%;
+        height: 100%;
+        items: root.edit-history-items;
+        close => { root.show-edit-history-dialog = false; }
+    }
+
+    if root.show-poll-dialog: CreatePollDialog {
+        width: 100%;
+        height: 100%;
+        close => { root.show-poll-dialog = false; }
+        submit(q, o1, o2, o3, o4, disc) => {
+            root.create-poll-submitted(q, o1, o2, o3, o4, disc);
+        }
+    }
+
+    if root.show-location-dialog: SendLocationDialog {
+        width: 100%;
+        height: 100%;
+        close => { root.show-location-dialog = false; }
+        submit(lbl, lat, lon) => { root.send-location-submitted(lbl, lat, lon); }
+    }
+
+    if root.show-space-browse-dialog: SpaceBrowseDialog {
+        width: 100%;
+        height: 100%;
+        space-id: root.space-browse-id;
+        space-name: root.space-browse-name;
+        loading: root.space-browse-loading;
+        children: root.space-child-rooms;
+        close => { root.show-space-browse-dialog = false; }
+        join-room(addr) => { root.join-room-submitted(addr); }
+        open-room(rid) => { root.room-selected(rid); }
+        leave-space(sid) => { root.leave-space(sid); }
+    }
+
+    if root.show-sticker-dialog: StickerPickerDialog {
+        width: 100%;
+        height: 100%;
+        recent-emojis: root.recent-emojis;
+        stickers: root.room-stickers;
+        close => { root.show-sticker-dialog = false; }
+        pick-emoji(em) => { root.draft-message = root.draft-message + em; }
+        send-sticker(mxc, body) => { root.send-sticker(mxc, body); }
+    }
+
+    if root.show-qr-login-dialog: QrLoginDialog {
+        width: 100%;
+        height: 100%;
+        busy: root.qr-login-busy;
+        status-text: root.qr-login-status;
+        check-code: root.qr-login-check-code;
+        needs-check-code: root.qr-login-needs-check-code;
+        error-text: root.qr-login-error;
+        has-qr: root.qr-login-has-image;
+        qr-image: root.qr-login-image;
+        close => { root.cancel-qr-login(); }
+        submit-check-code(code) => { root.submit-qr-login-check-code(code); }
+        cancel-login => { root.cancel-qr-login(); }
     }
 
     if root.show-settings-dialog: SettingsDialog {
@@ -484,6 +882,16 @@ export component AppWindow inherits Window {
         auto-load-images <=> root.pref-auto-load-images;
         history-page-size <=> root.pref-history-page-size;
         default-encrypted-rooms <=> root.pref-default-encrypted-rooms;
+        close-to-tray <=> root.pref-close-to-tray;
+        launch-at-login <=> root.pref-launch-at-login;
+        silent-start <=> root.pref-silent-start;
+        desktop-notifications <=> root.pref-desktop-notifications;
+        proxy-url <=> root.pref-proxy-url;
+        strict-e2ee <=> root.pref-strict-e2ee;
+        enable-threads <=> root.pref-enable-threads;
+        auto-back-pagination <=> root.pref-auto-back-pagination;
+        media-cache-max-mb <=> root.pref-media-cache-max-mb;
+        media-cache-expiry-days <=> root.pref-media-cache-expiry-days;
 
         homeserver: root.settings-homeserver;
         device-id: root.settings-device-id;
@@ -497,10 +905,13 @@ export component AppWindow inherits Window {
         store-protection-label: root.settings-store-protection-label;
         store-protection-ok: root.settings-store-protection-ok;
         own-devices: root.settings-own-devices;
+        ignored-users: root.settings-ignored-users;
+        notification-keywords: root.settings-notification-keywords;
 
         config-path: root.settings-config-path;
         data-path: root.settings-data-path;
         store-size: root.settings-store-size;
+        store-breakdown: root.settings-store-breakdown;
         media-cache: root.settings-media-cache;
 
         close => { root.show-settings-dialog = false; }
@@ -537,6 +948,32 @@ export component AppWindow inherits Window {
             root.history-page-size-changed(size);
         }
         set-default-encrypted-rooms(v) => { root.default-encrypted-rooms-changed(v); }
+        set-close-to-tray(v) => { root.close-to-tray-changed(v); }
+        set-launch-at-login(v) => { root.launch-at-login-changed(v); }
+        set-silent-start(v) => { root.silent-start-changed(v); }
+        set-desktop-notifications(v) => { root.desktop-notifications-changed(v); }
+        save-proxy-url(url) => { root.proxy-url-saved(url); }
+        set-strict-e2ee(v) => { root.strict-e2ee-changed(v); }
+        set-enable-threads(v) => { root.enable-threads-changed(v); }
+        set-auto-back-pagination(v) => { root.auto-back-pagination-changed(v); }
+        set-media-cache-max-mb(mb) => {
+            root.pref-media-cache-max-mb = mb;
+            root.media-cache-max-mb-changed(mb);
+        }
+        set-media-cache-expiry-days(days) => {
+            root.pref-media-cache-expiry-days = days;
+            root.media-cache-expiry-days-changed(days);
+        }
+        add-notification-keyword(kw) => { root.add-notification-keyword(kw); }
+        remove-notification-keyword(kw) => { root.remove-notification-keyword(kw); }
+        unignore-user(uid) => { root.unignore-user(uid); }
+        open-device-manage(did, name, is-cur) => {
+            root.manage-device-id = did;
+            root.manage-device-name = name;
+            root.manage-device-is-current = is-cur;
+            root.show-device-manage-dialog = true;
+        }
+        open-key-transfer => { root.show-key-transfer-dialog = true; }
         refresh-info => { root.refresh-settings-info(); }
         open-recovery-dialog => {
             root.recovery-dialog-status = "";
@@ -554,6 +991,25 @@ export component AppWindow inherits Window {
         }
     }
 
+    if root.show-device-manage-dialog: DeviceManageDialog {
+        width: 100%;
+        height: 100%;
+        device-id: root.manage-device-id;
+        device-name <=> root.manage-device-name;
+        is-current: root.manage-device-is-current;
+        close => { root.show-device-manage-dialog = false; }
+        rename(did, name) => { root.rename-device-requested(did, name); }
+        remove-device(did, pwd) => { root.delete-device-requested(did, pwd); }
+    }
+
+    if root.show-key-transfer-dialog: KeyTransferDialog {
+        width: 100%;
+        height: 100%;
+        close => { root.show-key-transfer-dialog = false; }
+        export-keys(pwd) => { root.export-room-keys-requested(pwd); }
+        import-keys(pwd) => { root.import-room-keys-requested(pwd); }
+    }
+
     if root.show-recovery-dialog: RecoveryKeyDialog {
         width: 100%;
         height: 100%;
@@ -564,6 +1020,9 @@ export component AppWindow inherits Window {
         close => { root.show-recovery-dialog = false; }
         submit(key) => { root.recovery-key-submitted(key); }
         enable-recovery => { root.enable-recovery-requested(); }
+        reset-recovery-key => { root.reset-recovery-key-requested(); }
+        fix-backup(key) => { root.fix-backup-requested(key); }
+        disable-recovery => { root.disable-recovery-requested(); }
         copy-text(text) => { root.copy-message(text); }
     }
 
@@ -580,9 +1039,14 @@ export component AppWindow inherits Window {
         busy: root.verification-busy;
         emojis: root.verification-emojis;
         decimals: root.verification-decimals;
+        has-qr: root.verification-has-qr;
+        qr-image: root.verification-qr-image;
+        qr-scanned: root.verification-qr-scanned;
         close => { root.close-verification-dialog(); }
         accept-request => { root.accept-verification(); }
         start-sas => { root.start-sas-verification(); }
+        start-qr => { root.start-qr-verification(); }
+        confirm-qr => { root.confirm-qr-verification(); }
         confirm-match => { root.confirm-verification(); }
         report-mismatch => { root.mismatch-verification(); }
         cancel-verification => { root.cancel-verification(); }

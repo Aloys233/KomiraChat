@@ -5,8 +5,8 @@ use futures_util::StreamExt;
 use matrix_sdk::{
     Client,
     encryption::verification::{
-        CancelInfo, EmojiShortAuthString, SasState, SasVerification, Verification,
-        VerificationRequest, VerificationRequestState,
+        CancelInfo, EmojiShortAuthString, QrVerification, QrVerificationState, SasState,
+        SasVerification, Verification, VerificationRequest, VerificationRequestState,
     },
     event_handler::EventHandlerHandle,
     ruma::{
@@ -25,8 +25,9 @@ use tokio::{sync::mpsc, task::JoinHandle};
 use tracing::{debug, info, warn};
 
 use crate::{
-    bridge::{DeviceSnapshot, SasEmojiSnapshot, VerificationUiSnapshot},
+    bridge::{DecodedImage, DeviceSnapshot, SasEmojiSnapshot, VerificationUiSnapshot},
     format::format_device_fingerprint,
+    matrix::qr::render_qr_code_to_image,
 };
 
 /// 超过 10 分钟的历史验证请求直接忽略，避免同步历史房间消息时误弹出过期验证框。
@@ -62,6 +63,10 @@ pub enum VerificationEvent {
         flow_id: String,
         state: SasState,
     },
+    QrStateChanged {
+        flow_id: String,
+        state: QrVerificationState,
+    },
 }
 
 /// 引擎中持有的当前活跃设备验证会话状态。
@@ -69,6 +74,9 @@ pub struct ActiveVerification {
     pub flow_id: String,
     pub request: Option<VerificationRequest>,
     pub sas: Option<SasVerification>,
+    pub qr: Option<QrVerification>,
+    pub qr_image: Option<DecodedImage>,
+    pub qr_scanned: bool,
     pub is_self_verification: bool,
     pub we_started: bool,
     pub other_user_id: String,
@@ -83,6 +91,7 @@ pub struct ActiveVerification {
     pub show_dialog: bool,
     pub request_watcher: Option<JoinHandle<()>>,
     pub sas_watcher: Option<JoinHandle<()>>,
+    pub qr_watcher: Option<JoinHandle<()>>,
     pub auto_sas_triggered: bool,
 }
 
@@ -157,6 +166,9 @@ impl ActiveVerification {
             flow_id,
             request: Some(req),
             sas: None,
+            qr: None,
+            qr_image: None,
+            qr_scanned: false,
             is_self_verification,
             we_started,
             other_user_id,
@@ -171,6 +183,7 @@ impl ActiveVerification {
             show_dialog,
             request_watcher: None,
             sas_watcher: None,
+            qr_watcher: None,
             auto_sas_triggered: false,
         }
     }
@@ -190,6 +203,9 @@ impl ActiveVerification {
             flow_id,
             request: None,
             sas: Some(sas.clone()),
+            qr: None,
+            qr_image: None,
+            qr_scanned: false,
             is_self_verification,
             we_started,
             other_user_id,
@@ -204,10 +220,48 @@ impl ActiveVerification {
             show_dialog,
             request_watcher: None,
             sas_watcher: None,
+            qr_watcher: None,
             auto_sas_triggered: true,
         };
         active.apply_sas_state(sas.state());
         active
+    }
+
+    pub fn apply_qr_state(&mut self, state: QrVerificationState) {
+        self.busy = false;
+        match state {
+            QrVerificationState::Started => {
+                if let Some(qr) = &self.qr
+                    && self.qr_image.is_none()
+                    && let Ok(code) = qr.to_qr_code()
+                {
+                    self.qr_image = Some(render_qr_code_to_image(&code, 220));
+                }
+                self.qr_scanned = false;
+                self.status_text = "用对方设备扫描下方二维码，或点击「使用表情核对」切换。".to_owned();
+            }
+            QrVerificationState::Scanned => {
+                self.qr_scanned = true;
+                self.status_text = "对方设备已扫描二维码，如对方显示已匹配请点击「确认扫码一致」。".to_owned();
+            }
+            QrVerificationState::Confirmed | QrVerificationState::Reciprocated => {
+                self.status_text = "已确认扫码结果，等待对方完成最终签名...".to_owned();
+            }
+            QrVerificationState::Done { .. } => {
+                self.stage = VerificationStage::Done;
+                self.qr_scanned = false;
+                self.status_text = if self.is_self_verification {
+                    "二维码验证完成，当前设备已受信任。".to_owned()
+                } else {
+                    format!("二维码验证完成，已信任用户 {}。", self.other_user_id)
+                };
+            }
+            QrVerificationState::Cancelled(info) => {
+                self.stage = VerificationStage::Cancelled;
+                self.qr_scanned = false;
+                self.status_text = format_cancel_info(&info);
+            }
+        }
     }
 
     pub fn apply_sas_state(&mut self, state: SasState) {
@@ -274,6 +328,8 @@ impl ActiveVerification {
             busy: self.busy,
             emojis: self.emojis.clone(),
             decimals_text: self.decimals_text.clone(),
+            qr_image: self.qr_image.clone(),
+            qr_scanned: self.qr_scanned,
         }
     }
 
@@ -282,6 +338,9 @@ impl ActiveVerification {
             handle.abort();
         }
         if let Some(handle) = self.sas_watcher.take() {
+            handle.abort();
+        }
+        if let Some(handle) = self.qr_watcher.take() {
             handle.abort();
         }
     }
@@ -618,9 +677,42 @@ pub async fn build_own_device_snapshots(client: &Client) -> Vec<DeviceSnapshot> 
     snapshots
 }
 
-/// 返回本客户端支持的交互验证方式（SAS 表情与十进制数字校验）。
+/// 启动后台流，持续订阅 `QrVerification` 状态变化并推送给引擎。
+pub fn spawn_qr_watcher(
+    flow_id: String,
+    qr: QrVerification,
+    evt_tx: mpsc::UnboundedSender<VerificationEvent>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut stream = std::pin::pin!(qr.changes());
+        while let Some(state) = stream.next().await {
+            let is_terminal = matches!(
+                state,
+                QrVerificationState::Done { .. } | QrVerificationState::Cancelled(_)
+            );
+            if evt_tx
+                .send(VerificationEvent::QrStateChanged {
+                    flow_id: flow_id.clone(),
+                    state,
+                })
+                .is_err()
+            {
+                break;
+            }
+            if is_terminal {
+                break;
+            }
+        }
+    })
+}
+
+/// 返回本客户端支持的交互验证方式（SAS 表情/数字校验 + 展示二维码供对方扫描）。
 pub fn supported_verification_methods() -> Vec<VerificationMethod> {
-    vec![VerificationMethod::SasV1]
+    vec![
+        VerificationMethod::SasV1,
+        VerificationMethod::QrCodeShowV1,
+        VerificationMethod::ReciprocateV1,
+    ]
 }
 
 pub fn map_sas_emojis(sas_emojis: EmojiShortAuthString) -> Vec<SasEmojiSnapshot> {
