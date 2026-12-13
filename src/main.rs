@@ -35,9 +35,9 @@ mod generated_ui {
 pub use generated_ui::{
     AppTray, AppWindow, DeviceItemData, DirectoryRoomItemData, EditRevisionItemData,
     KnockRequestItemData, LayoutMode, MemberItemData, MessageItemData, PinnedMessageItemData,
-    PollOptionItemData, ReactionItemData, RoomItemData, SasEmojiItemData, SearchResultItemData,
-    SpaceChildRoomItemData, SpaceItemData, StickerItemData, Theme, ThreadSummaryItemData,
-    UserSearchItemData,
+    PollOptionItemData, ReactionItemData, ReadReceiptItemData, RoomItemData, SasEmojiItemData,
+    SearchResultItemData, SpaceChildRoomItemData, SpaceItemData, StickerItemData, Theme,
+    ThreadSummaryItemData, UserSearchItemData,
 };
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");

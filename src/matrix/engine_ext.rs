@@ -819,9 +819,15 @@ impl MatrixEngine {
             let push_thread = |items: &[_]| {
                 let own_uid = client.user_id().map(ToString::to_string);
                 let empty_pins = HashSet::new();
-                let mapped = map_timeline_items(items, own_uid.as_deref(), &empty_pins, opts, |_| {
-                    None
-                });
+                let empty_profiles = HashMap::new();
+                let mapped = map_timeline_items(
+                    items,
+                    own_uid.as_deref(),
+                    &empty_pins,
+                    &empty_profiles,
+                    opts,
+                    |_| None,
+                );
                 ui.set_active_thread(root_str.clone(), mapped.messages, is_subscribed);
             };
             push_thread(&items);

@@ -74,7 +74,7 @@ use crate::{
         media::MediaCache,
         room_ops, security, spaces,
         timeline_mapper::{
-            DownloadableAttachment, PendingMedia, TimelineRenderOptions,
+            DownloadableAttachment, PendingMedia, TimelineRenderOptions, UserProfileInfo,
             format_latest_event_preview, map_timeline_items,
         },
         verification::{
@@ -2970,22 +2970,70 @@ async fn render_and_fetch_media(
     options: TimelineRenderOptions,
     scroll_bottom: bool,
 ) {
+    let own_uid = client.user_id().map(ToString::to_string);
     let mut cached_map = HashMap::new();
+    let mut member_profiles: HashMap<String, UserProfileInfo> = HashMap::new();
+    let mut missing_receipt_users = HashSet::new();
+
     for item in items {
         let unique_key = format!("{:?}", item.unique_id());
         if let Some(event) = item.as_event() {
-            if let matrix_sdk_ui::timeline::TimelineDetails::Ready(p) = event.sender_profile()
-                && let Some(mxc) = &p.avatar_url
-            {
-                let key = format!("avatar:{mxc}");
-                if let Some(img) = media.get(&key).await {
-                    cached_map.insert(key, img);
+            if let matrix_sdk_ui::timeline::TimelineDetails::Ready(p) = event.sender_profile() {
+                member_profiles
+                    .entry(event.sender().to_string())
+                    .or_insert_with(|| UserProfileInfo {
+                        display_name: p.display_name.clone(),
+                        avatar_url: p.avatar_url.clone(),
+                    });
+                if let Some(mxc) = &p.avatar_url {
+                    let key = format!("avatar:{mxc}");
+                    if !cached_map.contains_key(&key)
+                        && let Some(img) = media.get(&key).await
+                    {
+                        cached_map.insert(key, img);
+                    }
+                }
+            }
+            for uid in event.read_receipts().keys() {
+                if own_uid.as_deref() != Some(uid.as_str())
+                    && !member_profiles.contains_key(uid.as_str())
+                {
+                    missing_receipt_users.insert(uid.clone());
                 }
             }
             let mkey = format!("media:{unique_key}");
             if let Some(img) = media.get(&mkey).await {
                 cached_map.insert(mkey, img);
             }
+        }
+    }
+
+    // 从房间本地状态缓存补全已读用户的真实昵称与头像（无额外网络请求）
+    for uid in missing_receipt_users {
+        if member_profiles.contains_key(uid.as_str()) {
+            continue;
+        }
+        if let Ok(Some(member)) = room.get_member_no_sync(&uid).await {
+            let display_name = member
+                .display_name()
+                .filter(|s| !s.trim().is_empty())
+                .map(ToOwned::to_owned);
+            let avatar_url = member.avatar_url().map(ToOwned::to_owned);
+            if let Some(mxc) = &avatar_url {
+                let key = format!("avatar:{mxc}");
+                if !cached_map.contains_key(&key)
+                    && let Some(img) = media.get(&key).await
+                {
+                    cached_map.insert(key, img);
+                }
+            }
+            member_profiles.insert(
+                uid.to_string(),
+                UserProfileInfo {
+                    display_name,
+                    avatar_url,
+                },
+            );
         }
     }
 
@@ -2996,10 +3044,14 @@ async fn render_and_fetch_media(
         .map(|id| id.to_string())
         .collect();
 
-    let own_uid = client.user_id().map(ToString::to_string);
-    let mapped = map_timeline_items(items, own_uid.as_deref(), &pinned_ids, options, |key| {
-        cached_map.get(key).cloned()
-    });
+    let mapped = map_timeline_items(
+        items,
+        own_uid.as_deref(),
+        &pinned_ids,
+        &member_profiles,
+        options,
+        |key| cached_map.get(key).cloned(),
+    );
 
     if !mapped.downloadable_attachments.is_empty() {
         let mut guard = downloads.write().await;

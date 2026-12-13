@@ -8,8 +8,9 @@ use slint::{
 use crate::{
     AppWindow, DeviceItemData, DirectoryRoomItemData, EditRevisionItemData, KnockRequestItemData,
     LayoutMode, MemberItemData, MessageItemData, PinnedMessageItemData, PollOptionItemData,
-    ReactionItemData, RoomItemData, SasEmojiItemData, SearchResultItemData, SpaceChildRoomItemData,
-    SpaceItemData, StickerItemData, Theme, ThreadSummaryItemData, UserSearchItemData,
+    ReactionItemData, ReadReceiptItemData, RoomItemData, SasEmojiItemData, SearchResultItemData,
+    SpaceChildRoomItemData, SpaceItemData, StickerItemData, Theme, ThreadSummaryItemData,
+    UserSearchItemData,
     config::{AppPreferences, PrefFontScale, PrefLayoutMode},
     format::fit_image_dimensions,
 };
@@ -675,6 +676,34 @@ impl ReactionSnapshot {
     }
 }
 
+/// 跨线程传递给 UI 的单个已读回执头像数据（Element 风格微头像）。
+#[derive(Debug, Clone)]
+pub struct ReadReceiptSnapshot {
+    pub user_id: String,
+    pub display_name: String,
+    pub avatar_letter: String,
+    pub avatar_rgb: (u8, u8, u8),
+    pub avatar: Option<DecodedImage>,
+}
+
+impl ReadReceiptSnapshot {
+    pub fn to_slint(&self) -> ReadReceiptItemData {
+        let (r, g, b) = self.avatar_rgb;
+        ReadReceiptItemData {
+            user_id: SharedString::from(&self.user_id),
+            display_name: SharedString::from(&self.display_name),
+            avatar_letter: SharedString::from(&self.avatar_letter),
+            avatar_color: Color::from_rgb_u8(r, g, b),
+            has_avatar: self.avatar.is_some(),
+            avatar_image: self
+                .avatar
+                .as_ref()
+                .map(DecodedImage::to_slint_image)
+                .unwrap_or_default(),
+        }
+    }
+}
+
 /// 跨线程传递给 UI 的房间成员视图数据。
 #[derive(Debug, Clone)]
 pub struct MemberSnapshot {
@@ -827,6 +856,7 @@ pub struct MessageSnapshot {
     pub is_pinned: bool,
     pub read_receipt_count: i32,
     pub read_receipt_summary: String,
+    pub read_receipts: Vec<ReadReceiptSnapshot>,
     pub thread_reply_count: i32,
     pub poll_question: String,
     pub poll_ended: bool,
@@ -859,6 +889,14 @@ impl MessageSnapshot {
             self.poll_options
                 .iter()
                 .map(PollOptionSnapshot::to_slint)
+                .collect::<Vec<_>>(),
+        ))
+        .into();
+
+        let read_receipts: ModelRc<ReadReceiptItemData> = Rc::new(VecModel::from(
+            self.read_receipts
+                .iter()
+                .map(ReadReceiptSnapshot::to_slint)
                 .collect::<Vec<_>>(),
         ))
         .into();
@@ -899,6 +937,7 @@ impl MessageSnapshot {
             is_pinned: self.is_pinned,
             read_receipt_count: self.read_receipt_count,
             read_receipt_summary: SharedString::from(&self.read_receipt_summary),
+            read_receipts,
             thread_reply_count: self.thread_reply_count,
             poll_question: SharedString::from(&self.poll_question),
             poll_ended: self.poll_ended,
@@ -1428,12 +1467,28 @@ impl UiBridge {
             let slint_img = image.to_slint_image();
             let count = model.row_count();
             for row in 0..count {
-                if let Some(mut item) = model.row_data(row)
-                    && item.sender_id.as_str() == sender_id
-                {
-                    item.has_avatar = true;
-                    item.avatar_image = slint_img.clone();
-                    model.set_row_data(row, item);
+                if let Some(mut item) = model.row_data(row) {
+                    let mut sender_updated = false;
+                    if item.sender_id.as_str() == sender_id {
+                        item.has_avatar = true;
+                        item.avatar_image = slint_img.clone();
+                        sender_updated = true;
+                    }
+
+                    let receipt_count = item.read_receipts.row_count();
+                    for r_idx in 0..receipt_count {
+                        if let Some(mut receipt) = item.read_receipts.row_data(r_idx)
+                            && receipt.user_id.as_str() == sender_id
+                        {
+                            receipt.has_avatar = true;
+                            receipt.avatar_image = slint_img.clone();
+                            item.read_receipts.set_row_data(r_idx, receipt);
+                        }
+                    }
+
+                    if sender_updated {
+                        model.set_row_data(row, item);
+                    }
                 }
             }
         });

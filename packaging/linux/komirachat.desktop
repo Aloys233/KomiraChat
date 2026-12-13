@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=KomiraChat
+GenericName=Matrix Client
+GenericName[zh_CN]=Matrix 客户端
+Comment=Modern Matrix desktop client built with matrix-rust-sdk and Slint
+Comment[zh_CN]=基于 matrix-rust-sdk 与 Slint 的现代 Matrix 桌面客户端
+Exec=komirachat
+Icon=komirachat
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+Keywords=Matrix;Chat;IM;Messaging;
+StartupWMClass=komirachat
+StartupNotify=true

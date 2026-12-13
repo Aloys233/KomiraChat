@@ -1,5 +1,5 @@
 import { Theme } from "../styles/theme.slint";
-import { LayoutMode, MessageItemData, ReactionItemData } from "../types.slint";
+import { LayoutMode, MessageItemData, ReactionItemData, ReadReceiptItemData } from "../types.slint";
 import { Avatar } from "avatar.slint";
 import { AppIcon } from "icons.slint";
 import { AppButton } from "controls.slint";
@@ -168,6 +168,117 @@ component ReactionChip inherits Rectangle {
     }
 }
 
+// Element 风格已读回执微头像叠放组（最多展示 4 个小圆头像，超出显示 +N，悬停浮出完整已读名单）
+component ReadReceiptStack inherits Rectangle {
+    in property <[ReadReceiptItemData]> receipts: [];
+    in property <int> total-count: 0;
+    in property <string> summary: "";
+    in property <color> ring-color: Theme.bg-app;
+
+    property <length> avatar-size: 18px;
+    property <length> step: 13px;
+    property <int> overflow-count: max(0, root.total-count - root.receipts.length);
+    property <length> avatars-width: root.receipts.length > 0
+        ? (root.avatar-size + (root.receipts.length - 1) * root.step)
+        : 0px;
+
+    height: 18px;
+    width: stack-row.preferred-width;
+    background: transparent;
+    clip: false;
+
+    ta := TouchArea {
+        mouse-cursor: default;
+    }
+
+    stack-row := HorizontalLayout {
+        spacing: 4px;
+        alignment: end;
+
+        if root.receipts.length > 0: Rectangle {
+            width: root.avatars-width;
+            height: 18px;
+            background: transparent;
+            clip: false;
+
+            for receipt[idx] in root.receipts: Rectangle {
+                x: idx * root.step;
+                y: 0px;
+                width: root.avatar-size;
+                height: root.avatar-size;
+                border-radius: root.avatar-size / 2;
+                background: root.ring-color;
+
+                Rectangle {
+                    x: 1.5px;
+                    y: 1.5px;
+                    width: parent.width - 3px;
+                    height: parent.height - 3px;
+                    border-radius: self.width / 2;
+                    background: receipt.has-avatar ? Theme.bg-surface-elevated : receipt.avatar-color;
+                    clip: true;
+
+                    if receipt.has-avatar: Image {
+                        width: 100%;
+                        height: 100%;
+                        source: receipt.avatar-image;
+                        image-fit: cover;
+                    }
+
+                    if !receipt.has-avatar: Text {
+                        width: 100%;
+                        height: 100%;
+                        text: receipt.avatar-letter;
+                        color: #ffffff;
+                        font-size: 8.5px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        if root.overflow-count > 0: Text {
+            text: "+\{root.overflow-count}";
+            color: Theme.text-muted;
+            font-size: 10.5px;
+            font-weight: 600;
+            vertical-alignment: center;
+            wrap: no-wrap;
+        }
+    }
+
+    // 悬停提示气泡：紧贴头像组左侧展开，不溢出右边界且不被相邻消息行裁切
+    if ta.has-hover && root.summary != "": Rectangle {
+        x: -self.width - 8px;
+        y: (parent.height - self.height) / 2;
+        width: min(tip-box.preferred-width, 280px);
+        height: 24px;
+        border-radius: 6px;
+        background: Theme.dark-mode ? #2c2c2e : #1d1d1f;
+        border-width: Theme.dark-mode ? 1px : 0px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 10px;
+        drop-shadow-offset-y: 2px;
+        drop-shadow-color: Theme.shadow-subtle;
+
+        tip-box := HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            Text {
+                text: root.summary;
+                color: #ffffff;
+                font-size: 11px;
+                font-weight: 500;
+                vertical-alignment: center;
+                overflow: elide;
+                wrap: no-wrap;
+            }
+        }
+    }
+}
+
 // 气泡内的元信息：置顶 / 已编辑 / 发送状态与上传进度 / 时间
 component MessageMeta inherits HorizontalLayout {
     in property <bool> own: false;
@@ -282,7 +393,7 @@ export component MessageItem inherits VerticalLayout {
         alignment: center;
 
         HorizontalLayout {
-            max-width: 680px;
+            max-width: min(parent.width - 48px, 760px);
             spacing: 6px;
             alignment: center;
 
@@ -306,8 +417,8 @@ export component MessageItem inherits VerticalLayout {
     if root.msg.kind == 6: HorizontalLayout {
         padding-top: 12px;
         padding-bottom: 12px;
-        padding-left: 32px;
-        padding-right: 32px;
+        padding-left: 24px;
+        padding-right: 24px;
         spacing: 12px;
         alignment: center;
 
@@ -332,7 +443,7 @@ export component MessageItem inherits VerticalLayout {
         }
     }
 
-    // ==================== 风格一：Apple 气泡模式（确定宽度居中版心 + 精准左右对齐 + 零抖动侧浮操作栏） ====================
+    // ==================== 风格一：气泡模式（全宽自适应 + 精准左右对齐 + Element 风格已读微头像） ====================
     if root.msg.kind != 2 && root.msg.kind != 5 && root.msg.kind != 6 && root.layout-mode == LayoutMode.bubble: Rectangle {
         background: transparent;
         height: bubble-row.preferred-height;
@@ -341,12 +452,6 @@ export component MessageItem inherits VerticalLayout {
             width: 100%;
             height: 100%;
             mouse-cursor: default;
-
-            // 确定宽度的居中版心（最大 860px），保证左右对齐永远精准不坍缩
-            Rectangle {
-                width: min(parent.width, 860px);
-                x: (parent.width - self.width) / 2;
-                height: parent.height;
 
             bubble-row := HorizontalLayout {
                 width: 100%;
@@ -402,7 +507,7 @@ export component MessageItem inherits VerticalLayout {
                 VerticalLayout {
                     horizontal-stretch: 0;
                     spacing: 5px;
-                    max-width: min(parent.width - 120px, 520px);
+                    max-width: max(200px, min(bubble-row.width - 140px, 680px));
 
                     if !root.msg.is-own && !root.msg.is-grouped: Text {
                         text: root.msg.sender-name;
@@ -415,7 +520,7 @@ export component MessageItem inherits VerticalLayout {
 
                     bubble-card := Rectangle {
                         // 短的单行文本消息：把时间并入文字同一行，避免单独占一行撑高气泡
-                        property <length> max-inner: min(bubble-row.width - 120px, 520px) - 28px;
+                        property <length> max-inner: max(200px, min(bubble-row.width - 140px, 680px)) - 28px;
                         property <bool> inline-meta: root.msg.kind == 0
                             && root.msg.body != ""
                             && body-measure.preferred-height < Theme.message-font-size * 1.8
@@ -819,8 +924,8 @@ export component MessageItem inherits VerticalLayout {
                         }
                     }
 
-                    // 话题串回复入口与已读回执摘要
-                    if root.msg.thread-reply-count > 0 || root.msg.read-receipt-count > 0: HorizontalLayout {
+                    // 话题串回复入口与己方消息已读微头像组（对方消息的已读头像置于整行最右底端）
+                    if root.msg.thread-reply-count > 0 || (root.msg.is-own && root.msg.read-receipt-count > 0): HorizontalLayout {
                         spacing: 8px;
                         alignment: root.msg.is-own ? end : start;
 
@@ -832,11 +937,14 @@ export component MessageItem inherits VerticalLayout {
                             clicked => { root.thread-clicked(root.msg.event-id); }
                         }
 
-                        if root.msg.read-receipt-count > 0: Text {
-                            text: root.msg.read-receipt-summary;
-                            color: Theme.text-muted;
-                            font-size: 10.5px;
-                            vertical-alignment: center;
+                        if root.msg.is-own && root.msg.read-receipt-count > 0: VerticalLayout {
+                            alignment: center;
+                            ReadReceiptStack {
+                                receipts: root.msg.read-receipts;
+                                total-count: root.msg.read-receipt-count;
+                                summary: root.msg.read-receipt-summary;
+                                ring-color: Theme.bg-app;
+                            }
                         }
                     }
 
@@ -876,23 +984,35 @@ export component MessageItem inherits VerticalLayout {
                     }
                 }
 
-                // 对方消息：右侧弹性空白将其推至版心最左
+                // 对方消息：右侧弹性空白将气泡留在最左，并将 Element 风格已读头像推至整行最右底端
                 if !root.msg.is-own: Rectangle {
                     horizontal-stretch: 1;
                 }
-            }
+
+                if !root.msg.is-own && root.msg.read-receipt-count > 0: VerticalLayout {
+                    horizontal-stretch: 0;
+                    alignment: end;
+                    padding-bottom: 2px;
+
+                    ReadReceiptStack {
+                        receipts: root.msg.read-receipts;
+                        total-count: root.msg.read-receipt-count;
+                        summary: root.msg.read-receipt-summary;
+                        ring-color: Theme.bg-app;
+                    }
+                }
             }
         }
     }
 
-    // ==================== 风格二：Apple 极简紧凑信息流（确定宽度居中版心 + 右上角浮层操作栏） ====================
+    // ==================== 风格二：紧凑信息流（全宽自适应 + Element 风格右侧已读微头像 + 零遮挡浮层操作栏） ====================
     if root.msg.kind != 2 && root.msg.kind != 5 && root.msg.kind != 6 && root.layout-mode == LayoutMode.compact: Rectangle {
         background: transparent;
         height: compact-row.preferred-height;
 
         compact-card := Rectangle {
-            width: min(parent.width - 32px, 828px);
-            x: (parent.width - self.width) / 2;
+            width: parent.width - 24px;
+            x: 12px;
             height: parent.height;
             border-radius: Theme.radius-md;
             background: hover-compact.has-hover ? Theme.bg-surface : transparent;
@@ -908,8 +1028,8 @@ export component MessageItem inherits VerticalLayout {
 
                 compact-row := HorizontalLayout {
                 width: 100%;
-                padding-left: 16px;
-                padding-right: 16px;
+                padding-left: 12px;
+                padding-right: 12px;
                 padding-top: root.msg.is-grouped ? 4px : 10px;
                 padding-bottom: root.msg.is-grouped ? 4px : 8px;
                 spacing: 12px;
@@ -1164,21 +1284,15 @@ export component MessageItem inherits VerticalLayout {
                         }
                     }
 
-                    if root.msg.thread-reply-count > 0 || root.msg.read-receipt-count > 0: HorizontalLayout {
+                    if root.msg.thread-reply-count > 0 && root.msg.event-id != "": HorizontalLayout {
                         spacing: 8px;
                         alignment: start;
-                        if root.msg.thread-reply-count > 0 && root.msg.event-id != "": AppButton {
+                        AppButton {
                             label: "\{root.msg.thread-reply-count} 条话题回复";
                             icon: "thread";
                             variant: "ghost";
                             btn-height: 22px;
                             clicked => { root.thread-clicked(root.msg.event-id); }
-                        }
-                        if root.msg.read-receipt-count > 0: Text {
-                            text: root.msg.read-receipt-summary;
-                            color: Theme.text-muted;
-                            font-size: 10.5px;
-                            vertical-alignment: center;
                         }
                     }
 
@@ -1194,11 +1308,32 @@ export component MessageItem inherits VerticalLayout {
                         }
                     }
                 }
+
+                // 最右侧底部：Element 风格已读微头像叠放组
+                if root.msg.read-receipt-count > 0: VerticalLayout {
+                    horizontal-stretch: 0;
+                    alignment: end;
+                    padding-bottom: 2px;
+
+                    compact-receipts := ReadReceiptStack {
+                        receipts: root.msg.read-receipts;
+                        total-count: root.msg.read-receipt-count;
+                        summary: root.msg.read-receipt-summary;
+                        ring-color: hover-compact.has-hover ? Theme.bg-surface : Theme.bg-app;
+                    }
+                }
             }
 
-            // 绝对悬浮于右上角的操作工具栏，彻底零抖动
+            // 绝对悬浮于右上角的操作工具栏，自动避让右侧已读微头像组，确保零遮挡、零抖动
             if hover-compact.has-hover && root.msg.event-id != "" && root.msg.kind != 4: FloatingActionBar {
-                x: parent.width - self.width - 12px;
+                property <length> receipt-reserve: root.msg.read-receipt-count > 0
+                    ? ((root.msg.read-receipts.length > 0
+                            ? (18px + (root.msg.read-receipts.length - 1) * 13px)
+                            : 0px)
+                        + (root.msg.read-receipt-count > root.msg.read-receipts.length ? 26px : 0px)
+                        + 22px)
+                    : 12px;
+                x: max(12px, parent.width - self.width - self.receipt-reserve);
                 y: 4px;
                 can-edit: root.msg.is-editable;
                 can-copy: (root.msg.kind == 0 || root.msg.kind == 9) && root.msg.body != "";

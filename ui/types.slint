@@ -9,6 +9,15 @@ export struct ReactionItemData {
     is-own: bool,
 }
 
+export struct ReadReceiptItemData {
+    user-id: string,
+    display-name: string,
+    avatar-letter: string,
+    avatar-color: color,
+    has-avatar: bool,
+    avatar-image: image,
+}
+
 export struct PollOptionItemData {
     id: string,
     text: string,
@@ -200,6 +209,7 @@ export struct MessageItemData {
     is-pinned: bool,
     read-receipt-count: int,
     read-receipt-summary: string,
+    read-receipts: [ReadReceiptItemData],
     thread-reply-count: int,
     poll-question: string,
     poll-ended: bool,

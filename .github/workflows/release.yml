@@ -72,32 +72,28 @@ jobs:
             platform: linux
             arch: x86_64
             target: x86_64-unknown-linux-gnu
-            ext: tar.gz
             run_tests: true
           - os: windows-latest
             platform: windows
             arch: x86_64
             target: x86_64-pc-windows-msvc
-            ext: zip
             run_tests: true
           - os: macos-15
             platform: macos
             arch: arm64
             target: aarch64-apple-darwin
-            ext: bin
             run_tests: true
           - os: macos-15
             platform: macos
             arch: x86_64
             target: x86_64-apple-darwin
-            ext: bin
             run_tests: false
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Linux build dependencies
+      - name: Install Linux build and packaging dependencies
         if: matrix.platform == 'linux'
         run: |
           sudo apt-get update
@@ -121,7 +117,10 @@ jobs:
             libegl1-mesa-dev \
             libvulkan-dev \
             libdbus-1-dev \
-            libgtk-3-dev
+            libgtk-3-dev \
+            rpm \
+            desktop-file-utils \
+            file
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -140,41 +139,254 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked --target ${{ matrix.target }}
 
-      - name: Package Linux archive (.tar.gz)
+      - name: Package Linux Debian package (.deb)
         if: matrix.platform == 'linux'
         shell: bash
         run: |
           set -euo pipefail
-          BASENAME="KomiraChat-${{ needs.meta.outputs.tag }}-${{ matrix.platform }}-${{ matrix.arch }}"
-          STAGE_DIR="dist/${BASENAME}"
-          mkdir -p "${STAGE_DIR}"
-          cp "target/${{ matrix.target }}/release/komirachat" "${STAGE_DIR}/komirachat"
-          chmod +x "${STAGE_DIR}/komirachat"
-          if [[ -f README.md ]]; then
-            cp README.md "${STAGE_DIR}/README.md"
-          fi
-          tar -C dist -czf "dist/${BASENAME}.${{ matrix.ext }}" "${BASENAME}"
+          TAG="${{ needs.meta.outputs.tag }}"
+          VERSION="${{ needs.meta.outputs.version }}"
+          ARCH="${{ matrix.arch }}"
+          BIN_PATH="${PWD}/target/${{ matrix.target }}/release/komirachat"
+          DEB_VERSION="${VERSION//-/\~}"
+          DEB_STAGE="dist/deb-stage"
+          OUT_DEB="dist/packages/KomiraChat-${TAG}-linux-${ARCH}.deb"
 
-      - name: Package Windows archive (.zip)
+          desktop-file-validate packaging/linux/komirachat.desktop
+
+          rm -rf "${DEB_STAGE}"
+          mkdir -p dist/packages "${DEB_STAGE}/DEBIAN"
+          install -Dm755 "${BIN_PATH}" "${DEB_STAGE}/usr/bin/komirachat"
+          install -Dm644 packaging/linux/komirachat.desktop "${DEB_STAGE}/usr/share/applications/komirachat.desktop"
+          install -Dm644 ui/assets/logo.png "${DEB_STAGE}/usr/share/icons/hicolor/256x256/apps/komirachat.png"
+          install -Dm644 ui/assets/logo_64.png "${DEB_STAGE}/usr/share/icons/hicolor/64x64/apps/komirachat.png"
+          if [[ -f README.md ]]; then
+            install -Dm644 README.md "${DEB_STAGE}/usr/share/doc/komirachat/README.md"
+          fi
+
+          # 自动解析 ELF 共享库依赖；若异常则回退到基础依赖列表
+          SHLIBS_WORK="$(mktemp -d)"
+          mkdir -p "${SHLIBS_WORK}/debian"
+          printf 'Source: komirachat\n\nPackage: komirachat\nArchitecture: amd64\n' > "${SHLIBS_WORK}/debian/control"
+          SHLIB_DEPS="$( (cd "${SHLIBS_WORK}" && dpkg-shlibdeps -O -e "${BIN_PATH}") | sed -n 's/^shlibs:Depends=//p' || true )"
+          rm -rf "${SHLIBS_WORK}"
+          if [[ -z "${SHLIB_DEPS}" ]]; then
+            SHLIB_DEPS="libc6, libstdc++6, libgcc-s1, libfreetype6, libfontconfig1"
+          fi
+
+          INSTALLED_SIZE="$(du -sk "${DEB_STAGE}/usr" | awk '{print $1}')"
+
+          cat > "${DEB_STAGE}/DEBIAN/control" <<EOF
+          Package: komirachat
+          Version: ${DEB_VERSION}
+          Section: net
+          Priority: optional
+          Architecture: amd64
+          Installed-Size: ${INSTALLED_SIZE}
+          Depends: ${SHLIB_DEPS}
+          Maintainer: KomiraChat <https://github.com/Aloys233/KomiraChat>
+          Homepage: https://github.com/Aloys233/KomiraChat
+          Description: Modern Matrix desktop client built with matrix-rust-sdk and Slint
+           KomiraChat is a modern Matrix desktop client built with matrix-rust-sdk
+           and Slint, supporting MSC4186 Simplified Sliding Sync, E2EE, system tray
+           integration, and dual bubble/compact chat layouts.
+          EOF
+
+          cat > "${DEB_STAGE}/DEBIAN/postinst" <<'EOF'
+          #!/bin/sh
+          set -e
+          if command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database -q /usr/share/applications || true
+          fi
+          if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+            gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+          fi
+          EOF
+          chmod 0755 "${DEB_STAGE}/DEBIAN/postinst"
+
+          cp "${DEB_STAGE}/DEBIAN/postinst" "${DEB_STAGE}/DEBIAN/postrm"
+          chmod 0755 "${DEB_STAGE}/DEBIAN/postrm"
+
+          dpkg-deb --root-owner-group --build "${DEB_STAGE}" "${OUT_DEB}"
+          dpkg-deb --info "${OUT_DEB}"
+          dpkg-deb --contents "${OUT_DEB}"
+          ls -lh "${OUT_DEB}"
+
+      - name: Package Linux RPM package (.rpm)
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.meta.outputs.tag }}"
+          VERSION="${{ needs.meta.outputs.version }}"
+          ARCH="${{ matrix.arch }}"
+          BIN_PATH="${PWD}/target/${{ matrix.target }}/release/komirachat"
+          RPM_TOPDIR="${PWD}/dist/rpmbuild"
+          OUT_RPM="dist/packages/KomiraChat-${TAG}-linux-${ARCH}.rpm"
+
+          if [[ "${VERSION}" == *-* ]]; then
+            RPM_VERSION="${VERSION%%-*}"
+            RPM_PRE="${VERSION#*-}"
+            RPM_RELEASE="0.1.${RPM_PRE//[^A-Za-z0-9.]/_}"
+          else
+            RPM_VERSION="${VERSION}"
+            RPM_RELEASE="1"
+          fi
+
+          rm -rf "${RPM_TOPDIR}"
+          mkdir -p dist/packages "${RPM_TOPDIR}"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS,tmp}
+
+          rpmbuild \
+            --define "_topdir ${RPM_TOPDIR}" \
+            --define "_tmppath ${RPM_TOPDIR}/tmp" \
+            --define "pkg_version ${RPM_VERSION}" \
+            --define "pkg_release ${RPM_RELEASE}" \
+            --define "src_dir ${PWD}" \
+            --define "bin_path ${BIN_PATH}" \
+            -bb packaging/linux/komirachat.spec
+
+          BUILT_RPM="$(find "${RPM_TOPDIR}/RPMS" -name '*.rpm' -type f | head -n 1)"
+          if [[ -z "${BUILT_RPM}" ]]; then
+            echo "未找到构建生成的 RPM 文件" >&2
+            exit 1
+          fi
+          cp "${BUILT_RPM}" "${OUT_RPM}"
+          rpm -qpi "${OUT_RPM}"
+          rpm -qpl "${OUT_RPM}"
+          ls -lh "${OUT_RPM}"
+
+      - name: Package Linux AppImage (.AppImage)
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.meta.outputs.tag }}"
+          ARCH="${{ matrix.arch }}"
+          BIN_PATH="${PWD}/target/${{ matrix.target }}/release/komirachat"
+          APPDIR="dist/KomiraChat.AppDir"
+          OUT_APPIMAGE="dist/packages/KomiraChat-${TAG}-linux-${ARCH}.AppImage"
+          TOOL_PATH="dist/appimagetool-x86_64.AppImage"
+
+          rm -rf "${APPDIR}"
+          mkdir -p dist/packages "${APPDIR}"
+          install -Dm755 "${BIN_PATH}" "${APPDIR}/usr/bin/komirachat"
+          install -Dm644 packaging/linux/komirachat.desktop "${APPDIR}/usr/share/applications/komirachat.desktop"
+          install -Dm644 packaging/linux/komirachat.desktop "${APPDIR}/komirachat.desktop"
+          install -Dm644 ui/assets/logo.png "${APPDIR}/usr/share/icons/hicolor/256x256/apps/komirachat.png"
+          install -Dm644 ui/assets/logo_64.png "${APPDIR}/usr/share/icons/hicolor/64x64/apps/komirachat.png"
+          install -Dm644 ui/assets/logo.png "${APPDIR}/komirachat.png"
+          ln -sf komirachat.png "${APPDIR}/.DirIcon"
+
+          cat > "${APPDIR}/AppRun" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          HERE="$(dirname "$(readlink -f "$0")")"
+          export PATH="${HERE}/usr/bin:${PATH}"
+          exec "${HERE}/usr/bin/komirachat" "$@"
+          EOF
+          chmod 0755 "${APPDIR}/AppRun"
+
+          curl -fsSL --retry 3 --retry-delay 2 \
+            -o "${TOOL_PATH}" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "${TOOL_PATH}"
+
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH="${ARCH}" \
+            "${TOOL_PATH}" --no-appstream "${APPDIR}" "${OUT_APPIMAGE}"
+          chmod +x "${OUT_APPIMAGE}"
+          file "${OUT_APPIMAGE}"
+          ls -lh "${OUT_APPIMAGE}"
+
+      - name: Package Windows installer (.exe)
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $basename = "KomiraChat-${{ needs.meta.outputs.tag }}-${{ matrix.platform }}-${{ matrix.arch }}"
-          $stageDir = "dist\$basename"
-          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
-          Copy-Item "target\${{ matrix.target }}\release\komirachat.exe" "$stageDir\komirachat.exe"
-          if (Test-Path "README.md") {
-            Copy-Item "README.md" "$stageDir\README.md"
-          }
-          Compress-Archive -Path $stageDir -DestinationPath "dist\$basename.${{ matrix.ext }}" -Force
+          $tag = "${{ needs.meta.outputs.tag }}"
+          $version = "${{ needs.meta.outputs.version }}"
+          $arch = "${{ matrix.arch }}"
+          $repoRoot = (Get-Location).Path
+          $outputDir = Join-Path $repoRoot "dist\packages"
+          $outputBaseName = "KomiraChat-$tag-windows-$arch-setup"
+          $sourceExe = Join-Path $repoRoot "target\${{ matrix.target }}\release\komirachat.exe"
+          $iconFile = Join-Path $repoRoot "dist\komirachat.ico"
+          $readmeFile = Join-Path $repoRoot "README.md"
+          $issFile = Join-Path $repoRoot "packaging\windows\komirachat.iss"
 
-      - name: Upload Linux / Windows release artifact
+          New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
+
+          # 将项目 PNG Logo 转为标准 Windows .ico 图标
+          $pythonCmd = Get-Command python -ErrorAction SilentlyContinue
+          if (-not $pythonCmd) {
+            $pythonCmd = Get-Command python3 -ErrorAction SilentlyContinue
+          }
+          if (-not $pythonCmd) {
+            throw "未找到 Python 解释器，无法生成 Windows .ico 图标"
+          }
+          & $pythonCmd.Source (Join-Path $repoRoot "packaging\windows\png_to_ico.py") `
+            $iconFile `
+            (Join-Path $repoRoot "ui\assets\logo_64.png") `
+            (Join-Path $repoRoot "ui\assets\logo.png")
+          if ($LASTEXITCODE -ne 0) {
+            throw "生成 .ico 图标失败 (exit code: $LASTEXITCODE)"
+          }
+
+          # 查找 Inno Setup 6 编译器，若未预装则自动通过 Chocolatey 安装
+          $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
+          if (-not $iscc) {
+            $candidates = @(
+              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+              "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+            )
+            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) {
+              throw "安装 Inno Setup 失败 (exit code: $LASTEXITCODE)"
+            }
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "未找到 Inno Setup 编译器 ISCC.exe"
+          }
+
+          # VersionInfoVersion 要求 4 段纯数字版本号（例如 0.1.1-beta.1 -> 0.1.1.0）
+          $baseVersion = ($version -split '-')[0]
+          $parts = @($baseVersion.Split('.'))
+          while ($parts.Length -lt 4) { $parts += '0' }
+          $numericVersion = ($parts[0..3] -join '.')
+
+          $isccArgs = @(
+            "/DAppVersion=$version",
+            "/DAppVersionNumeric=$numericVersion",
+            "/DSourceExe=$sourceExe",
+            "/DIconFile=$iconFile",
+            "/DOutputDir=$outputDir",
+            "/DOutputBaseFilename=$outputBaseName"
+          )
+          if (Test-Path $readmeFile) {
+            $isccArgs += "/DReadmeFile=$readmeFile"
+          }
+          $isccArgs += $issFile
+
+          & $iscc @isccArgs
+          if ($LASTEXITCODE -ne 0) {
+            throw "Inno Setup 打包失败 (exit code: $LASTEXITCODE)"
+          }
+
+          $installerPath = Join-Path $outputDir "$outputBaseName.exe"
+          if (-not (Test-Path $installerPath)) {
+            throw "未找到生成的安装包: $installerPath"
+          }
+          Get-Item $installerPath | Format-List FullName, Length
+
+      - name: Upload Linux / Windows release packages
         if: matrix.platform != 'macos'
         uses: actions/upload-artifact@v4
         with:
           name: KomiraChat-${{ needs.meta.outputs.tag }}-${{ matrix.platform }}-${{ matrix.arch }}
-          path: dist/KomiraChat-${{ needs.meta.outputs.tag }}-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.ext }}
+          path: dist/packages/*
           if-no-files-found: error
 
       - name: Upload macOS intermediate binary
@@ -192,6 +404,9 @@ jobs:
     runs-on: macos-15
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Download macOS arm64 binary
         uses: actions/download-artifact@v4
         with:
@@ -214,9 +429,10 @@ jobs:
           ARTIFACT_FILE="${ARTIFACT_BASENAME}.dmg"
           STAGE_DIR="dist/dmg-stage"
           APP_DIR="${STAGE_DIR}/KomiraChat.app"
+          ICONSET_DIR="dist/AppIcon.iconset"
 
           df -h
-          mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
+          mkdir -p dist/packages "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
 
           lipo -create \
             dist/bin-arm64/komirachat \
@@ -225,6 +441,19 @@ jobs:
           chmod +x "${APP_DIR}/Contents/MacOS/komirachat"
           lipo -info "${APP_DIR}/Contents/MacOS/komirachat"
           ls -lh "${APP_DIR}/Contents/MacOS/komirachat"
+
+          # 从 ui/assets/logo.png 生成标准 macOS AppIcon.icns 应用图标
+          rm -rf "${ICONSET_DIR}"
+          mkdir -p "${ICONSET_DIR}"
+          sips -z 16 16   ui/assets/logo.png --out "${ICONSET_DIR}/icon_16x16.png" >/dev/null
+          sips -z 32 32   ui/assets/logo.png --out "${ICONSET_DIR}/icon_16x16@2x.png" >/dev/null
+          sips -z 32 32   ui/assets/logo.png --out "${ICONSET_DIR}/icon_32x32.png" >/dev/null
+          sips -z 64 64   ui/assets/logo.png --out "${ICONSET_DIR}/icon_32x32@2x.png" >/dev/null
+          sips -z 128 128 ui/assets/logo.png --out "${ICONSET_DIR}/icon_128x128.png" >/dev/null
+          sips -z 256 256 ui/assets/logo.png --out "${ICONSET_DIR}/icon_128x128@2x.png" >/dev/null
+          sips -z 256 256 ui/assets/logo.png --out "${ICONSET_DIR}/icon_256x256.png" >/dev/null
+          sips -z 512 512 ui/assets/logo.png --out "${ICONSET_DIR}/icon_256x256@2x.png" >/dev/null
+          iconutil -c icns "${ICONSET_DIR}" -o "${APP_DIR}/Contents/Resources/AppIcon.icns"
 
           python3 - <<'PY' "${APP_DIR}/Contents/Info.plist" "${VERSION}"
           import sys
@@ -237,6 +466,8 @@ jobs:
             <string>zh_CN</string>
             <key>CFBundleExecutable</key>
             <string>komirachat</string>
+            <key>CFBundleIconFile</key>
+            <string>AppIcon</string>
             <key>CFBundleIdentifier</key>
             <string>io.komirachat.KomiraChat</string>
             <key>CFBundleInfoDictionaryVersion</key>
@@ -272,7 +503,7 @@ jobs:
           APP_SIZE_MB="$(( (APP_SIZE_KB + 1023) / 1024 ))"
           DMG_SIZE_MB="$(( APP_SIZE_MB * 2 + 128 ))"
           RW_DMG="dist/${ARTIFACT_BASENAME}-rw.dmg"
-          FINAL_DMG="dist/${ARTIFACT_FILE}"
+          FINAL_DMG="dist/packages/${ARTIFACT_FILE}"
           MOUNT_DIR="$(mktemp -d /tmp/komirachat-dmg.XXXXXX)"
           DEVICE=""
 
@@ -337,7 +568,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: KomiraChat-${{ needs.meta.outputs.tag }}-macos-universal
-          path: dist/KomiraChat-${{ needs.meta.outputs.tag }}-macos-universal.dmg
+          path: dist/packages/KomiraChat-${{ needs.meta.outputs.tag }}-macos-universal.dmg
           if-no-files-found: error
 
   release:
@@ -361,7 +592,8 @@ jobs:
         run: |
           set -euo pipefail
           cd release-assets
-          sha256sum KomiraChat-* > "KomiraChat-${{ needs.meta.outputs.tag }}-SHA256SUMS.txt"
+          LC_ALL=C sha256sum KomiraChat-* > ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt "KomiraChat-${{ needs.meta.outputs.tag }}-SHA256SUMS.txt"
           ls -lh
           cat "KomiraChat-${{ needs.meta.outputs.tag }}-SHA256SUMS.txt"
 

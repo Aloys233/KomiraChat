@@ -1546,14 +1546,14 @@ export component MainView inherits Rectangle {
                     }
                 }
 
-                // 底部一体式 Apple 输入卡片（确定宽度居中版心，与消息区 812px 严丝合缝对齐）
+                // 底部一体式输入卡片（全宽自适应，左右 24px 与消息区严丝合缝对齐）
                 if !root.active-room-invited: Rectangle {
                     background: Theme.bg-app;
                     height: composer-vbox.preferred-height + 22px;
 
                     Rectangle {
-                        width: min(parent.width - 48px, 812px);
-                        x: (parent.width - self.width) / 2;
+                        width: parent.width - 48px;
+                        x: 24px;
                         y: 6px;
                         height: composer-vbox.preferred-height;
                         border-radius: Theme.radius-lg;

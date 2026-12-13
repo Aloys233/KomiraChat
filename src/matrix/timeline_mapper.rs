@@ -17,13 +17,25 @@ use matrix_sdk_ui::timeline::{
 };
 
 use crate::{
-    bridge::{DecodedImage, MessageSnapshot, PollOptionSnapshot, ReactionSnapshot},
+    bridge::{
+        DecodedImage, MessageSnapshot, PollOptionSnapshot, ReactionSnapshot, ReadReceiptSnapshot,
+    },
     config::AppPreferences,
     format::{
         avatar_initial, collapse_single_line, color_rgb_for_id, format_byte_size,
         format_date_divider, format_time_with_clock,
     },
 };
+
+/// Element 风格已读回执组单行最多展示的头像个数，超出部分折叠为 `+N`。
+const MAX_VISIBLE_READ_RECEIPTS: usize = 4;
+
+/// 房间成员的基础资料缓存（用于为已读回执补全真实昵称与头像）。
+#[derive(Debug, Clone, Default)]
+pub struct UserProfileInfo {
+    pub display_name: Option<String>,
+    pub avatar_url: Option<OwnedMxcUri>,
+}
 
 /// 控制时间线渲染与媒体加载行为的动态偏好快照。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +93,7 @@ pub fn map_timeline_items<F>(
     items: &[Arc<TimelineItem>],
     own_user_id: Option<&str>,
     pinned_event_ids: &HashSet<String>,
+    member_profiles: &HashMap<String, UserProfileInfo>,
     options: TimelineRenderOptions,
     lookup_image: F,
 ) -> MappedTimeline
@@ -126,6 +139,7 @@ where
                     event,
                     own_user_id,
                     pinned_event_ids,
+                    member_profiles,
                     options,
                     &mut prev_sender,
                     &lookup_image,
@@ -254,6 +268,7 @@ fn make_virtual_item(unique_key: String, kind: i32, body: String) -> MessageSnap
         is_pinned: false,
         read_receipt_count: 0,
         read_receipt_summary: String::new(),
+        read_receipts: Vec::new(),
         thread_reply_count: 0,
         poll_question: String::new(),
         poll_ended: false,
@@ -270,6 +285,7 @@ fn map_event_item<F>(
     event: &EventTimelineItem,
     own_user_id: Option<&str>,
     pinned_event_ids: &HashSet<String>,
+    member_profiles: &HashMap<String, UserProfileInfo>,
     options: TimelineRenderOptions,
     prev_sender: &mut Option<(String, i64)>,
     lookup_image: &F,
@@ -314,7 +330,13 @@ where
     };
 
     let reactions = extract_reactions(event, own_user_id);
-    let (read_receipt_count, read_receipt_summary) = extract_read_receipts(event, own_user_id);
+    let (read_receipt_count, read_receipt_summary, read_receipts) = extract_read_receipts(
+        event,
+        own_user_id,
+        member_profiles,
+        lookup_image,
+        pending_media,
+    );
 
     let avatar = if let Some(mxc) = sender_avatar_mxc {
         let key = format!("avatar:{mxc}");
@@ -377,6 +399,7 @@ where
                 is_pinned,
                 read_receipt_count,
                 read_receipt_summary,
+                read_receipts,
                 thread_reply_count,
                 poll_question: String::new(),
                 poll_ended: false,
@@ -786,24 +809,143 @@ fn extract_reactions(
     out
 }
 
-fn extract_read_receipts(
+fn extract_read_receipts<F>(
     event: &EventTimelineItem,
     own_user_id: Option<&str>,
-) -> (i32, String) {
-    let readers: Vec<&str> = event
+    member_profiles: &HashMap<String, UserProfileInfo>,
+    lookup_image: &F,
+    pending_media: &mut Vec<PendingMedia>,
+) -> (i32, String, Vec<ReadReceiptSnapshot>)
+where
+    F: Fn(&str) -> Option<DecodedImage>,
+{
+    let mut readers: Vec<(&matrix_sdk::ruma::UserId, Option<u64>)> = event
         .read_receipts()
-        .keys()
-        .filter(|uid| own_user_id != Some(uid.as_str()))
-        .map(|uid| uid.localpart())
+        .iter()
+        .filter(|(uid, _)| own_user_id != Some(uid.as_str()))
+        .map(|(uid, receipt)| (uid.as_ref(), receipt.ts.map(|t| u64::from(t.get()))))
         .collect();
     if readers.is_empty() {
-        return (0, String::new());
+        return (0, String::new(), Vec::new());
     }
-    let count = i32::try_from(readers.len()).unwrap_or(99);
-    let summary = if readers.len() <= 2 {
-        format!("{} 已读", readers.join("、"))
+
+    // 按已读时间倒序（最新已读排最前），无时间戳或时间戳相同时按 user_id 稳定排序避免 UI 抖动
+    readers.sort_by(|(uid_a, ts_a), (uid_b, ts_b)| {
+        ts_b.cmp(ts_a).then_with(|| uid_a.as_str().cmp(uid_b.as_str()))
+    });
+
+    let total = readers.len();
+    let count = i32::try_from(total).unwrap_or(99);
+
+    let names: Vec<String> = readers
+        .iter()
+        .take(5)
+        .map(|(uid, _)| resolve_receipt_display_name(uid, member_profiles))
+        .collect();
+    let summary = format_read_receipt_summary(&names, total);
+
+    let mut visible = Vec::with_capacity(total.min(MAX_VISIBLE_READ_RECEIPTS));
+    for (uid, _) in readers.into_iter().take(MAX_VISIBLE_READ_RECEIPTS) {
+        let uid_str = uid.as_str();
+        let display_name = resolve_receipt_display_name(uid, member_profiles);
+        let avatar_letter = avatar_initial(&display_name);
+        let avatar_rgb = color_rgb_for_id(uid_str);
+        let avatar = member_profiles
+            .get(uid_str)
+            .and_then(|p| p.avatar_url.as_ref())
+            .and_then(|mxc| {
+                let key = format!("avatar:{mxc}");
+                if let Some(img) = lookup_image(&key) {
+                    Some(img)
+                } else {
+                    pending_media.push(PendingMedia::SenderAvatar {
+                        sender_id: uid_str.to_owned(),
+                        mxc: mxc.clone(),
+                    });
+                    None
+                }
+            });
+
+        visible.push(ReadReceiptSnapshot {
+            user_id: uid_str.to_owned(),
+            display_name,
+            avatar_letter,
+            avatar_rgb,
+            avatar,
+        });
+    }
+
+    (count, summary, visible)
+}
+
+fn resolve_receipt_display_name(
+    uid: &matrix_sdk::ruma::UserId,
+    member_profiles: &HashMap<String, UserProfileInfo>,
+) -> String {
+    member_profiles
+        .get(uid.as_str())
+        .and_then(|p| p.display_name.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| uid.localpart())
+        .to_owned()
+}
+
+fn format_read_receipt_summary(names: &[String], total: usize) -> String {
+    if total == 0 || names.is_empty() {
+        return String::new();
+    }
+    if total <= names.len() {
+        format!("{} 已读", names.join("、"))
     } else {
-        format!("{} 等 {} 人已读", readers[..2].join("、"), readers.len())
-    };
-    (count, summary)
+        format!("{} 等 {} 人已读", names.join("、"), total)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_read_receipt_summary_lists_up_to_five_names() {
+        let one = vec!["Alice".to_owned()];
+        assert_eq!(format_read_receipt_summary(&one, 1), "Alice 已读");
+
+        let three = vec!["Alice".to_owned(), "Bob".to_owned(), "Charlie".to_owned()];
+        assert_eq!(
+            format_read_receipt_summary(&three, 3),
+            "Alice、Bob、Charlie 已读"
+        );
+
+        let five = vec![
+            "A".to_owned(),
+            "B".to_owned(),
+            "C".to_owned(),
+            "D".to_owned(),
+            "E".to_owned(),
+        ];
+        assert_eq!(
+            format_read_receipt_summary(&five, 8),
+            "A、B、C、D、E 等 8 人已读"
+        );
+    }
+
+    #[test]
+    fn resolve_receipt_display_name_prefers_profile_over_localpart() {
+        let uid = matrix_sdk::ruma::user_id!("@telegram_12345:example.com");
+        let mut profiles = HashMap::new();
+        assert_eq!(
+            resolve_receipt_display_name(uid, &profiles),
+            "telegram_12345"
+        );
+
+        profiles.insert(
+            uid.as_str().to_owned(),
+            UserProfileInfo {
+                display_name: Some("  猫娘小明 ".to_owned()),
+                avatar_url: None,
+            },
+        );
+        assert_eq!(resolve_receipt_display_name(uid, &profiles), "猫娘小明");
+    }
 }
