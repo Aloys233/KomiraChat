@@ -13,10 +13,10 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 def read_png_entry(path: pathlib.Path) -> tuple[int, int, bytes]:
     data = path.read_bytes()
     if len(data) < 24 or data[:8] != PNG_SIGNATURE or data[12:16] != b"IHDR":
-        raise ValueError(f"无效的 PNG 文件: {path}")
+        raise ValueError(f"Invalid PNG file: {path}")
     width, height = struct.unpack(">II", data[16:24])
     if not (1 <= width <= 256 and 1 <= height <= 256):
-        raise ValueError(f"ICO 帧尺寸超出 1..256 范围: {path} ({width}x{height})")
+        raise ValueError(f"PNG dimensions out of ICO range 1..256: {path} ({width}x{height})")
     return width, height, data
 
 
@@ -44,13 +44,17 @@ def build_ico(png_paths: list[pathlib.Path], out_path: pathlib.Path) -> None:
 
 
 def main(argv: list[str]) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     if len(argv) < 3:
-        print(f"用法: {argv[0]} <输出.ico> <输入1.png> [输入2.png ...]", file=sys.stderr)
+        print(f"Usage: {argv[0]} <out.ico> <in1.png> [in2.png ...]", file=sys.stderr)
         return 1
     out_path = pathlib.Path(argv[1])
     png_paths = [pathlib.Path(p) for p in argv[2:]]
     build_ico(png_paths, out_path)
-    print(f"已生成 ICO 图标: {out_path} ({len(png_paths)} 帧)")
+    print(f"Generated ICO: {out_path} ({len(png_paths)} frames)")
     return 0
 
 

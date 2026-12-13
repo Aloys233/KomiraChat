@@ -299,6 +299,8 @@ jobs:
 
       - name: Package Windows installer (.exe)
         if: matrix.platform == 'windows'
+        env:
+          PYTHONUTF8: "1"
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
