@@ -22,8 +22,47 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  meta:
+    name: Resolve Release Metadata
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+      prerelease: ${{ steps.resolve.outputs.prerelease }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version and tag
+        id: resolve
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG_VERSION="$(awk -F'"' '/^version = /{print $2; exit}' Cargo.toml)"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ github.event.inputs.tag }}" ]]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="v${PKG_VERSION}"
+          fi
+          VERSION="${TAG#v}"
+          if [[ "${VERSION}" != "${PKG_VERSION}" ]]; then
+            echo "::warning::Tag 版本 (${VERSION}) 与 Cargo.toml 版本 (${PKG_VERSION}) 不一致"
+          fi
+          if [[ "${TAG}" == *-* ]]; then
+            PRERELEASE="true"
+          else
+            PRERELEASE="false"
+          fi
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "prerelease=${PRERELEASE}" >> "${GITHUB_OUTPUT}"
+
   build:
     name: Build (${{ matrix.platform }}-${{ matrix.arch }})
+    needs: meta
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -45,41 +84,18 @@ jobs:
             platform: macos
             arch: arm64
             target: aarch64-apple-darwin
-            ext: dmg
+            ext: bin
             run_tests: true
           - os: macos-15
             platform: macos
             arch: x86_64
             target: x86_64-apple-darwin
-            ext: dmg
+            ext: bin
             run_tests: false
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Resolve release metadata
-        id: meta
-        shell: bash
-        run: |
-          set -euo pipefail
-          PKG_VERSION="$(awk -F'"' '/^version = /{print $2; exit}' Cargo.toml)"
-          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            TAG="${GITHUB_REF_NAME}"
-          elif [[ -n "${{ github.event.inputs.tag }}" ]]; then
-            TAG="${{ github.event.inputs.tag }}"
-          else
-            TAG="v${PKG_VERSION}"
-          fi
-          VERSION="${TAG#v}"
-          if [[ "${VERSION}" != "${PKG_VERSION}" ]]; then
-            echo "::warning::Tag 版本 (${VERSION}) 与 Cargo.toml 版本 (${PKG_VERSION}) 不一致"
-          fi
-          ARTIFACT_BASENAME="KomiraChat-${TAG}-${{ matrix.platform }}-${{ matrix.arch }}"
-          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
-          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
-          echo "artifact_basename=${ARTIFACT_BASENAME}" >> "${GITHUB_OUTPUT}"
-          echo "artifact_file=${ARTIFACT_BASENAME}.${{ matrix.ext }}" >> "${GITHUB_OUTPUT}"
 
       - name: Install Linux build dependencies
         if: matrix.platform == 'linux'
@@ -129,40 +145,88 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          STAGE_DIR="dist/${{ steps.meta.outputs.artifact_basename }}"
+          BASENAME="KomiraChat-${{ needs.meta.outputs.tag }}-${{ matrix.platform }}-${{ matrix.arch }}"
+          STAGE_DIR="dist/${BASENAME}"
           mkdir -p "${STAGE_DIR}"
           cp "target/${{ matrix.target }}/release/komirachat" "${STAGE_DIR}/komirachat"
           chmod +x "${STAGE_DIR}/komirachat"
           if [[ -f README.md ]]; then
             cp README.md "${STAGE_DIR}/README.md"
           fi
-          tar -C dist -czf "dist/${{ steps.meta.outputs.artifact_file }}" "${{ steps.meta.outputs.artifact_basename }}"
+          tar -C dist -czf "dist/${BASENAME}.${{ matrix.ext }}" "${BASENAME}"
 
       - name: Package Windows archive (.zip)
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $stageDir = "dist\${{ steps.meta.outputs.artifact_basename }}"
+          $basename = "KomiraChat-${{ needs.meta.outputs.tag }}-${{ matrix.platform }}-${{ matrix.arch }}"
+          $stageDir = "dist\$basename"
           New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
           Copy-Item "target\${{ matrix.target }}\release\komirachat.exe" "$stageDir\komirachat.exe"
           if (Test-Path "README.md") {
             Copy-Item "README.md" "$stageDir\README.md"
           }
-          Compress-Archive -Path $stageDir -DestinationPath "dist\${{ steps.meta.outputs.artifact_file }}" -Force
+          Compress-Archive -Path $stageDir -DestinationPath "dist\$basename.${{ matrix.ext }}" -Force
 
-      - name: Package macOS disk image (.dmg)
+      - name: Upload Linux / Windows release artifact
+        if: matrix.platform != 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: KomiraChat-${{ needs.meta.outputs.tag }}-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/KomiraChat-${{ needs.meta.outputs.tag }}-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.ext }}
+          if-no-files-found: error
+
+      - name: Upload macOS intermediate binary
         if: matrix.platform == 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-bin-${{ matrix.arch }}
+          path: target/${{ matrix.target }}/release/komirachat
+          retention-days: 1
+          if-no-files-found: error
+
+  package-macos:
+    name: Package macOS Universal (.dmg)
+    needs: [meta, build]
+    runs-on: macos-15
+
+    steps:
+      - name: Download macOS arm64 binary
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-bin-arm64
+          path: dist/bin-arm64
+
+      - name: Download macOS x86_64 binary
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-bin-x86_64
+          path: dist/bin-x86_64
+
+      - name: Create Universal .app and .dmg
         shell: bash
         run: |
           set -euo pipefail
+          TAG="${{ needs.meta.outputs.tag }}"
+          VERSION="${{ needs.meta.outputs.version }}"
+          ARTIFACT_BASENAME="KomiraChat-${TAG}-macos-universal"
+          ARTIFACT_FILE="${ARTIFACT_BASENAME}.dmg"
           STAGE_DIR="dist/dmg-stage"
           APP_DIR="${STAGE_DIR}/KomiraChat.app"
-          mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
-          cp "target/${{ matrix.target }}/release/komirachat" "${APP_DIR}/Contents/MacOS/komirachat"
-          chmod +x "${APP_DIR}/Contents/MacOS/komirachat"
 
-          python3 - <<'PY' "${APP_DIR}/Contents/Info.plist" "${{ steps.meta.outputs.version }}"
+          df -h
+          mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
+
+          lipo -create \
+            dist/bin-arm64/komirachat \
+            dist/bin-x86_64/komirachat \
+            -output "${APP_DIR}/Contents/MacOS/komirachat"
+          chmod +x "${APP_DIR}/Contents/MacOS/komirachat"
+          lipo -info "${APP_DIR}/Contents/MacOS/komirachat"
+          ls -lh "${APP_DIR}/Contents/MacOS/komirachat"
+
+          python3 - <<'PY' "${APP_DIR}/Contents/Info.plist" "${VERSION}"
           import sys
           plist_path, version = sys.argv[1], sys.argv[2]
           content = f'''<?xml version="1.0" encoding="UTF-8"?>
@@ -201,33 +265,94 @@ jobs:
           plutil -lint "${APP_DIR}/Contents/Info.plist"
 
           codesign --force --deep --sign - "${APP_DIR}"
-          ln -s /Applications "${STAGE_DIR}/Applications"
-          hdiutil create \
-            -volname "KomiraChat ${{ steps.meta.outputs.tag }}" \
-            -srcfolder "${STAGE_DIR}" \
-            -ov \
-            -format UDZO \
-            "dist/${{ steps.meta.outputs.artifact_file }}"
+          codesign --verify --deep --strict --verbose=2 "${APP_DIR}"
 
-      - name: Upload build artifact
+          # 使用两阶段固定容量 HFS+ 镜像再压缩为 UDZO，规避 macOS 15 下 hdiutil -srcfolder 自动估算容量不足的问题
+          APP_SIZE_KB="$(du -sk "${APP_DIR}" | awk '{print $1}')"
+          APP_SIZE_MB="$(( (APP_SIZE_KB + 1023) / 1024 ))"
+          DMG_SIZE_MB="$(( APP_SIZE_MB * 2 + 128 ))"
+          RW_DMG="dist/${ARTIFACT_BASENAME}-rw.dmg"
+          FINAL_DMG="dist/${ARTIFACT_FILE}"
+          MOUNT_DIR="$(mktemp -d /tmp/komirachat-dmg.XXXXXX)"
+          DEVICE=""
+
+          cleanup() {
+            if [[ -n "${DEVICE}" ]]; then
+              hdiutil detach "${DEVICE}" -force >/dev/null 2>&1 || true
+            elif mount | grep -Fq "on ${MOUNT_DIR} "; then
+              hdiutil detach "${MOUNT_DIR}" -force >/dev/null 2>&1 || true
+            fi
+            rmdir "${MOUNT_DIR}" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          echo "Creating writable HFS+ image (${DMG_SIZE_MB}MB for ${APP_SIZE_MB}MB app)..."
+          hdiutil create \
+            -size "${DMG_SIZE_MB}m" \
+            -fs HFS+ \
+            -volname "KomiraChat ${TAG}" \
+            -ov \
+            "${RW_DMG}"
+
+          ATTACH_OUT="$(hdiutil attach \
+            -readwrite \
+            -noverify \
+            -noautoopen \
+            -nobrowse \
+            -mountpoint "${MOUNT_DIR}" \
+            "${RW_DMG}")"
+          echo "${ATTACH_OUT}"
+          DEVICE="$(awk '/^\/dev\/disk[0-9]+/{print $1; exit}' <<< "${ATTACH_OUT}")"
+
+          cp -a "${APP_DIR}" "${MOUNT_DIR}/"
+          ln -s /Applications "${MOUNT_DIR}/Applications"
+          codesign --verify --deep --strict "${MOUNT_DIR}/KomiraChat.app"
+          sync
+
+          DETACH_TARGET="${DEVICE:-${MOUNT_DIR}}"
+          for attempt in 1 2 3 4 5; do
+            if hdiutil detach "${DETACH_TARGET}"; then
+              DEVICE=""
+              break
+            fi
+            if [[ "${attempt}" -eq 5 ]]; then
+              hdiutil detach "${DETACH_TARGET}" -force
+              DEVICE=""
+            else
+              sleep 2
+            fi
+          done
+
+          hdiutil convert "${RW_DMG}" \
+            -format UDZO \
+            -imagekey zlib-level=9 \
+            -ov \
+            -o "${FINAL_DMG}"
+          rm -f "${RW_DMG}"
+
+          hdiutil verify "${FINAL_DMG}"
+          ls -lh "${FINAL_DMG}"
+
+      - name: Upload macOS Universal artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.meta.outputs.artifact_basename }}
-          path: dist/${{ steps.meta.outputs.artifact_file }}
+          name: KomiraChat-${{ needs.meta.outputs.tag }}-macos-universal
+          path: dist/KomiraChat-${{ needs.meta.outputs.tag }}-macos-universal.dmg
           if-no-files-found: error
 
   release:
     name: Publish GitHub Release
-    needs: build
+    needs: [meta, build, package-macos]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
 
     steps:
-      - name: Download all artifacts
+      - name: Download release artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: KomiraChat-*
           path: release-assets
           merge-multiple: true
 
@@ -236,24 +361,14 @@ jobs:
         run: |
           set -euo pipefail
           cd release-assets
-          sha256sum KomiraChat-* > "KomiraChat-${GITHUB_REF_NAME}-SHA256SUMS.txt"
+          sha256sum KomiraChat-* > "KomiraChat-${{ needs.meta.outputs.tag }}-SHA256SUMS.txt"
           ls -lh
-          cat "KomiraChat-${GITHUB_REF_NAME}-SHA256SUMS.txt"
-
-      - name: Detect prerelease flag
-        id: release_meta
-        shell: bash
-        run: |
-          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
-            echo "prerelease=true" >> "${GITHUB_OUTPUT}"
-          else
-            echo "prerelease=false" >> "${GITHUB_OUTPUT}"
-          fi
+          cat "KomiraChat-${{ needs.meta.outputs.tag }}-SHA256SUMS.txt"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: KomiraChat ${{ github.ref_name }}
-          prerelease: ${{ steps.release_meta.outputs.prerelease }}
+          name: KomiraChat ${{ needs.meta.outputs.tag }}
+          prerelease: ${{ needs.meta.outputs.prerelease }}
           generate_release_notes: true
           files: release-assets/*
